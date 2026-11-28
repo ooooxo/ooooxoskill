@@ -85,8 +85,8 @@ const SKELETON = `
   <kbd class="ink-kbd">C</kbd><span>现状对选中档</span>
   <kbd class="ink-kbd">A</kbd><span>本界面全部档</span>
   <kbd class="ink-kbd">G</kbd><span>全部界面并排，各切各的档</span>
-  <kbd class="ink-kbd">M</kbd><span>交互 / 两开 / 拼装 / 静态</span>
-  <kbd class="ink-kbd">⌥</kbd><span>拼装 / 标注时抓整组</span>
+  <kbd class="ink-kbd">M</kbd><span>交互 / 静态</span>
+  <kbd class="ink-kbd">⌥</kbd><span>标注时抓整组</span>
   <kbd class="ink-kbd">T</kbd><span>明暗 系统 → 亮 → 暗</span>
   <kbd class="ink-kbd">I</kbd><span>收起 / 打开滑块</span>
   <kbd class="ink-kbd">P</kbd><span>重播入场</span>
@@ -161,10 +161,11 @@ function labStart(cfg) {
   @keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
   `;
 
-  /* 看法 = 两颗独立开关，默认只开交互（拼装要用时再开）；都关 = 静态（样本不响应指针，可钉住悬停 / 菜单开来对照）。标注是另一颗，开着时盖过看法 */
+  /* 看法 = 交互开 / 关（关 = 静态：样本不响应指针，可钉住悬停 / 菜单开来对照）。标注是另一颗，开着时盖过看法。
+     拼装（拖零件换位、拉大小）2026-11-28 暂撤：用户从没用过、发来的「布局」一直是空的，还和嵌块、标注落点互相打架。
+     代码留着没删；要放回就在这里加回 ["build", "拼装", "grid-view", …] 一行、把 CYCLE 改回四档、去掉下面 flags 里强制的 build: false */
   const FLAGS = [
     ["live", "交互", "play", "交互：按钮、⋯ 菜单、编辑都能真用，每一下进「记录」"],
-    ["build", "拼装", "grid-view", "拼装：把一个小组件拖到另一个前 / 后（同组换顺序、跨组挪进去），亮线是落点；⌥ 抓整组；右下角拉手改大小；双击归位"],
   ];
   /* 拼装 / 标注认的「一个组件」：控件整颗不拆（按钮里的图标随按钮走），svg 整枚；其余点到哪个元素就是哪个 */
   const ATOM = "button, a, input, select, textarea, [role=button]";
@@ -204,7 +205,7 @@ function labStart(cfg) {
   const spc = (g = pg) => Math.min(load("s" + g, 1), PAGES_[g].specs.length - 1);
   let view = load("w", "one");   // 看几档：one 单看（默认）· pair 现状对选中（C）· all 本界面全部档（A）· pages 全部界面并排（G）
   if (view === "pages" && PAGES_.length < 2) view = "one";
-  const flags = load("f", { live: true, build: false });
+  const flags = { ...load("f", { live: true }), build: false };
   const modeStr = () => FLAGS.filter(([id]) => flags[id]).map(([id]) => id).join(" ") || "static";
   const isStatic = () => !flags.live && !flags.build;
   let pinned = "rest";
@@ -235,14 +236,26 @@ function labStart(cfg) {
   const multi = () => PAGES_.length > 1;
   const isPages = () => view === "pages" && multi();
   /* 舞台上的格：单看 = 选中档；对照 = 本界面现状 + 选中档；全档 = 本界面本轮全部档；全部界面 = 每个界面各自选中的那档 */
+  /* 被交互稿 nav.use 嵌着的界面 → 嵌它的那个界面（2026-11-28 甲方：左栏点「流程进度」舞台别切走，停在流程页里就地改那块）。
+     单看时选中这种界面，舞台照旧画宿主的交互稿（停在原步），左栏换成这个界面的轮次与档；选档、数字键都只换嵌着的那块。全档 / 对照仍画它自己 */
+  const embedIn = load("emb", {});
+  const usedNow = {};   // 宿主界面 → 它此刻那一屏 nav.use 了哪些界面（还没画过 = 不知道，先试宿主，画完没嵌再退回单画）
+  const pIdx = (g) => PAGES_.findIndex((p) => p.name === PAGES_[g].parent);
+  const flowParent = (g) => { const h = pIdx(g); return h >= 0 && !!PAGES_[h].rounds[rnd(h)].list[selI(h)].flow; };
+  const hostOf = (g) => (flowParent(g) ? pIdx(g) : embedIn[g]);
+  const onHost = () => { const h = hostOf(pg); return view === "one" && !isPages() && PAGES_[h] !== undefined && (usedNow[h] === undefined || usedNow[h].has(pg)); };
+  const spG = () => (onHost() ? hostOf(pg) : pg);   // 顶条样本段控管的是舞台上画的那个界面
   const tiles = () => {
     if (isPages()) return PAGES_.map((_, g) => ({ g, r: rnd(g), i: selI(g), s: spc(g) }));
+    if (onHost()) { const h = hostOf(pg); return [{ g: h, r: rnd(h), i: selI(h), s: spc(h) }]; }
     const g = pg, r = rnd(), i = selI(), s = spc();
     if (view === "all") return R().list.map((_, j) => ({ g, r, i: j, s }));
     if (view === "one" || (r === 0 && i === 0)) return [{ g, r, i, s }];
     return [{ g, r: 0, i: 0, s }, { g, r, i, s }];
   };
   const hosts = () => [...stage.querySelectorAll(".host")];
+  /* 嵌进来的那段 HTML：顶层元素各打一个 data-lab-use（不套外壳，免得打断样本里的 > 与 :first-child） */
+  const tagUse = (html, k) => { const t = document.createElement("template"); t.innerHTML = html; for (const el of t.content.children) el.setAttribute("data-lab-use", k); return t.innerHTML; };
   const hostsOf = (k) => [...stage.querySelectorAll(`.host[data-vk="${k}"]`)];
   const sOf = (root) => Number(root.host.dataset.sp);   // 这格画的是哪条样本
   const specOfRoot = (root) => PAGES_[at3(root.host.dataset.vk)[0]].specs[sOf(root)];
@@ -640,11 +653,13 @@ function labStart(cfg) {
     const el = face.querySelector(`[data-lab-id="${n.idx}"]`) ?? walk(face, n.idx);
     return el && el.tagName === n.tag && (!n.part || el.dataset.part === n.part) ? el : byPart();
   }
+  /* 这条标注摆在这一格吗：本格的；或嵌在本格里、本格此刻正嵌着那一档的 */
+  const atHost = (x, h) => x.s === Number(h.dataset.sp) && ((x.k === h.dataset.vk && !x.via) || (x.via === h.dataset.vk && !!h.shadowRoot.querySelector(`[data-lab-use="${x.k}"]`)));
   function placePinsIn(h) {
     const all = draft ? [...notes, draft] : notes;
     const root = h.shadowRoot, layer = root.querySelector(".lab-pins"), face = root.querySelector(".root"), hr = h.getBoundingClientRect();
     const have = new Map([...layer.children].map((b) => [b.dataset.note, b]));
-    for (const n of all.filter((x) => x.k === h.dataset.vk && x.s === Number(h.dataset.sp) && (!x.scr || x.scr === h.shadowRoot.flow?.cur()))) {
+    for (const n of all.filter((x) => atHost(x, h) && (!x.scr || x.scr === h.shadowRoot.flow?.cur()))) {
       let b = have.get(n.id);
       have.delete(n.id);
       if (!b) { b = document.createElement("button"); b.dataset.note = n.id; layer.append(b); }
@@ -673,7 +688,7 @@ function labStart(cfg) {
     for (const h of hosts()) {
       const root = h.shadowRoot, layer = root.querySelector(".lab-pins");
       let rg = layer.querySelector(".lab-ring");
-      const n = id && notes.find((x) => x.id === id && x.k === h.dataset.vk && x.s === Number(h.dataset.sp));
+      const n = id && notes.find((x) => x.id === id && atHost(x, h));
       const el = n && noteEl(root.querySelector(".root"), n);
       if (!el) { if (rg) rg.hidden = true; continue; }
       if (!rg) { rg = document.createElement("div"); rg.className = "lab-ring"; layer.prepend(rg); }
@@ -698,9 +713,11 @@ function labStart(cfg) {
   function newNote(el, e, root, k) {
     closeComposer(true);
     const face = root.querySelector(".root"), r = el.getBoundingClientRect(), hr = root.host.getBoundingClientRect();
+    const u = el.closest("[data-lab-use]"), uk = u && face.contains(u) ? u.dataset.labUse : "";   // 点在嵌进来的那块里：这条归被嵌的界面
+    const inner = uk && uk !== k;
     draft = {
-      id: Date.now().toString(36), no: Math.max(0, ...notes.map((n) => n.no)) + 1, k, s: sOf(root),
-      part: el.dataset.part ?? "", idx: el === face ? "" : labIdOf(el, face), tag: el.tagName, name: el === face ? "整格" : nameOf(el), css: cssPath(el, face),
+      id: Date.now().toString(36), no: Math.max(0, ...notes.map((n) => n.no)) + 1, k: inner ? uk : k, s: sOf(root), ...(inner ? { via: k } : {}),
+      part: el.dataset.part ?? "", idx: el === face ? "" : labIdOf(el, face), tag: el.tagName, name: el === face ? "整格" : nameOf(el), css: inner ? cssPath(el, u.parentElement) : cssPath(el, face),
       text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 80), html: el.outerHTML.replace(/ data-lab-id="[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 320),
       fx: r.width ? (e.clientX - r.left) / r.width : 0, fy: r.height ? (e.clientY - r.top) / r.height : 0,
       x: (e.clientX - hr.left) / zoom, y: (e.clientY - hr.top) / zoom, note: "", state: "open",
@@ -772,8 +789,18 @@ function labStart(cfg) {
     if (!pinEl(id)) {
       const [g, r, i] = at3(n.k);
       if (!PAGES_[g]?.rounds[r]?.list[i]) return;   // 那一轮已撤：没地方摆它
-      const host = () => hostsOf(n.k).find((h) => Number(h.dataset.sp) === n.s);
-      if (!host()) { pg = g; save("g", g); save("r" + g, r); save(`v${g}.${r}`, i); save("s" + g, n.s); renderChrome(); render(); }
+      const host = () => hostsOf(n.via ?? n.k).find((h) => Number(h.dataset.sp) === n.s);
+      if (!host()) {
+        save("r" + g, r); save(`v${g}.${r}`, i);
+        if (n.via) {   // 嵌块里的：先把宿主那一格摆出来、走回标注那一步（那一屏才嵌着它），再选回被嵌的界面——舞台留在宿主上
+          const [hg, hr, hi] = at3(n.via);
+          save("r" + hg, hr); save(`v${hg}.${hr}`, hi); save("s" + hg, n.s);
+          if (view !== "one") { view = "one"; save("w", view); }
+          pg = hg; save("g", hg); renderChrome(); render();
+          if (n.rt) host()?.shadowRoot.flow?.restore(n.rt);
+        } else save("s" + g, n.s);
+        pg = g; save("g", g); renderChrome(); render();
+      }
       if (n.rt && host()?.shadowRoot.flow) host().shadowRoot.flow.restore(n.rt);   // 交互稿：走回标注那一步
     }
     openComposer(n);
@@ -813,7 +840,7 @@ function labStart(cfg) {
         : "没写标注 = 定了：按「选档」实装进项目代码（选第 0 档的界面保持现状），参数 / 布局有改动的照着带上",
       在看: { 界面: PG().name, 轮: `R${rnd() + 1} ${R().name}`, 档: vname(pg, rnd(), selI()), 样本: S().from },
       选档: picked(),
-      标注: notes.filter((n) => n.state === "open").map((n) => { const [g, r, i] = at3(n.k); return { 号: n.no, 界面: PAGES_[g].name, 档: `R${r + 1} · ${vname(g, r, i)}`, 样本: PAGES_[g].specs[n.s].from, 画面: n.scr, 组件: n.name, 具名: n.part || undefined, 路径: n.css, 原文: n.text, html: n.html, 要改: n.note, ...refsOf(n.imgs ?? []) }; }),
+      标注: notes.filter((n) => n.state === "open").map((n) => { const [g, r, i] = at3(n.k), [hg, hr, hi] = n.via ? at3(n.via) : [g, r, i]; return { 号: n.no, 界面: PAGES_[g].name, 档: `R${r + 1} · ${vname(g, r, i)}`, ...(n.via ? { 嵌在: `${PAGES_[hg].name} R${hr + 1} · ${vname(hg, hr, hi)}` } : {}), 样本: PAGES_[hg].specs[n.s].from, 画面: n.scr, 组件: n.name, 具名: n.part || undefined, 路径: n.css, 原文: n.text, html: n.html, 要改: n.note, ...refsOf(n.imgs ?? []) }; }),
       参数: params, 布局: layout,
     };
   }
@@ -986,8 +1013,8 @@ function labStart(cfg) {
   function renderChrome() {
     $("topic").textContent = TOPIC;
     document.title = "对照版 · " + TOPIC;
-    seg($("specs"), PG().specs.map((x, i) => ["data-s", i, x.from, x.note]));
-    $("specs").parentElement.hidden = PG().specs.length < 2;
+    seg($("specs"), PAGES_[spG()].specs.map((x, i) => ["data-s", i, x.from, x.note]));
+    $("specs").parentElement.hidden = PAGES_[spG()].specs.length < 2;
     seg($("views"), [["data-w", "one", "单看", "单看选中档"], ["data-w", "pair", "对照", "现状对选中档（C）"], ["data-w", "all", "全档", "本界面全部档（A）"], ...(multi() ? [["data-w", "pages", "全部界面", "全部界面并排，各切各的档（G）"]] : [])]);
     $("modes").innerHTML = FLAGS.map(([id, l, icon, tip]) => `<button data-flag="${id}" title="${tip}（M 轮换；两颗都关 = 静态）">${ic(icon, 15)}${l}</button>`).join("");
     $("noteT").innerHTML = `${ic("pen", 15)}标注`;
@@ -1027,7 +1054,7 @@ function labStart(cfg) {
   }
   function syncChrome() {
     stage.querySelectorAll(".tile").forEach((t) => t.classList.toggle("sel", t.dataset.vk === selK()));
-    press("#specs button", (b) => Number(b.dataset.s) === spc());
+    press("#specs button", (b) => Number(b.dataset.s) === spc(spG()));
     press("#views button", (b) => b.dataset.w === view);
     press("#modes button", (b) => !!flags[b.dataset.flag]);
     press("#noteT", () => noting);
@@ -1069,9 +1096,9 @@ function labStart(cfg) {
     for (const h of hosts()) {
       const k = h.dataset.vk, v = varOf(k);
       const root = h.attachShadow({ mode: "open" }), spec = specOfRoot(root), used = (h.used = new Set());
-      const me = { g: at3(k)[0], html: undefined }, pgOf = PAGES_[me.g];
+      const me = { g: at3(k)[0], k, html: undefined }, pgOf = PAGES_[me.g];
       const ctx = ctxFor(spec, sOf(root), used, [me.g], me), own = (me.html = v.flow ? "" : v.render(spec, ctx));
-      const frame = pgOf.frame ?? (pgOf.parent ? (_s, _o, c) => c.use(pgOf.parent) : null);   // 子组件：整格是父界面选中那档，自己这一档嵌在原位
+      const frame = pgOf.frame ?? (pgOf.parent && !flowParent(me.g) ? (_s, _o, c) => c.use(pgOf.parent) : null);   // 子组件：整格是父界面选中那档，自己这一档嵌在原位（父是交互稿时见 hostOf）
       const html = v.flow ? "" : frame ? frame(spec, own, ctx) : own;
       const css = [...new Set([k, ...used].flatMap((x) => { const [g, r] = at3(x); return [PAGES_[g].css ?? "", PAGES_[g].rounds[r].css ?? "", varOf(x).css ?? ""]; }))].join("");
       root.innerHTML = `<style>${CHROME_CSS}${v.flow ? FLOW_CSS : ""}${SHARED_CSS}${css}</style><div class="root">${html}</div><div class="lab-hud"><span class="pn"></span><span class="sz"></span></div><div class="lab-drop"></div><div class="lab-pins"></div>`;
@@ -1150,17 +1177,20 @@ function labStart(cfg) {
     const hide = (el) => { el.inert = true; el.style.visibility = "hidden"; };
     let els = [], sheets = [];
     function build() {
+      root.usesG = new Set();
       box.replaceChildren();
       els = st.stack.map(scrEl); sheets = st.sheets.map(sheetEl);
       els.slice(0, -1).forEach(hide);
       [...els, ...sheets].slice(0, -1).forEach((el) => (el.inert = true));
+      usedNow[at3(k)[0]] = root.usesG;
     }
     const keep = () => sessionStorage.setItem(sk, JSON.stringify(st));
     function redraw() {
+      root.usesG = new Set();
       const r = st.stack.at(-1);
       into(els.at(-1), F.screens[r.name], r.arg);
       sheets.forEach((el, j) => into(el.lastChild, F.sheets[st.sheets[j].name], st.sheets[j].arg));
-      tagIds(face); keep(); placePinsIn(root.host);
+      tagIds(face); keep(); placePinsIn(root.host); usedNow[at3(k)[0]] = root.usesG;
     }
     const log = (t) => logAct(i, t, spec.from);
     const nav = {
@@ -1211,6 +1241,22 @@ function labStart(cfg) {
       },
       set(patch) { Object.assign(st.s, patch); redraw(); },
       after(ms, fn) { setTimeout(() => { fn(st.s, nav); redraw(); }, ms); },   // 模拟要等的事（加载、提交、对方回复）
+      /* 画面里嵌另一个界面此刻选中的那档（2026-11-28 甲方：流程页里那块单独比，选了哪档流程页里就得是哪档）：
+         use("流程进度", { …样本 }) 返回那档 render 的 HTML，样式补进这一格；换档时整页重画，这里跟着换 */
+      use(name, sp) {
+        const g = PAGES_.findIndex((p) => p.name === name);
+        if (g < 0) throw new Error(`nav.use("${name}")：没有这个界面（PAGES 里有：${PAGES_.map((p) => p.name).join("、")}）`);
+        const r = rnd(g), k2 = vk(g, r, selI(g, r)), v2 = varOf(k2);
+        if (!root.querySelector(`style[data-use="${k2}"]`)) {
+          const css = document.createElement("style");
+          css.dataset.use = k2; css.textContent = [PAGES_[g].css ?? "", PAGES_[g].rounds[r].css ?? "", v2.css ?? ""].join("");
+          root.prepend(css);
+        }
+        root.usesG.add(g);
+        const hg = at3(k)[0];
+        if (embedIn[g] !== hg) { embedIn[g] = hg; save("emb", embedIn); }
+        return tagUse(v2.render(sp, ctxFor(sp, 0, new Set(), [g], { g, k: k2, html: undefined })), k2);
+      },
       log,
     };
     build(); tagIds(face); keep();
@@ -1243,11 +1289,11 @@ function labStart(cfg) {
     return { use(name) {
       const g = PAGES_.findIndex((p) => p.name === name);
       if (g < 0) throw new Error(`use("${name}")：没有这个界面（PAGES 里有：${PAGES_.map((p) => p.name).join("、")}）`);
-      if (g === me.g && me.html !== undefined) return me.html;   // 绕回这一格自己的界面：放这一格正在比的那一档（父界面里那个位置就是它）
+      if (g === me.g && me.html !== undefined) return tagUse(me.html, me.k);   // 绕回这一格自己的界面：放这一格正在比的那一档（父界面里那个位置就是它）
       if (stack.includes(g)) return "";
       const r = rnd(g), i = selI(g), sp = PAGES_[g].specs, s2 = sp.find((x) => x.from === spec.from) ?? sp[Math.min(si, sp.length - 1)];
       used.add(vk(g, r, i));
-      return PAGES_[g].rounds[r].list[i].render(s2, ctxFor(s2, sp.indexOf(s2), used, [...stack, g], me));
+      return tagUse(PAGES_[g].rounds[r].list[i].render(s2, ctxFor(s2, sp.indexOf(s2), used, [...stack, g], me)), vk(g, r, i));
     } };
   }
   /* 外部触发（2026-11-04 甲方要）：样本里标了 data-ext 的元素（碰一张标签、来网断网这类手机外面发生的事）不画在屏里，
@@ -1285,7 +1331,9 @@ function labStart(cfg) {
   }
   function render(intro = false) {
     stage.classList.toggle("intro", intro);
+    const tried = onHost();
     paint();
+    if (tried && !onHost()) paint();   // 宿主此刻那一屏没嵌它：退回单画它自己
   }
   /* 选档：全档时只换焦点（格不重画，滑块、形状图跟过去）；其余直接换 */
   function setV(i) {
@@ -1298,7 +1346,7 @@ function labStart(cfg) {
   function setSel(g, i) { pg = g; save("g", g); save(`v${g}.${rnd(g)}`, i); renderChrome(); render(); }
   /* 换界面：全部界面并排时每个界面都在台上，只换焦点 */
   function setPg(g) { pg = g; save("g", g); renderChrome(); if (isPages()) { renderKnobs(); syncChrome(); } else render(); }
-  const setSpec = (s) => { save("s" + pg, s); render(); };
+  const setSpec = (s) => { save("s" + spG(), s); render(); };
   const setView = (w) => { view = w; save("w", w); render(); };
   const setRound = (r) => { save("r" + pg, r); renderChrome(); render(); };
   function setFlags(live, build) {
@@ -1308,8 +1356,8 @@ function labStart(cfg) {
     hosts().forEach((h) => { h.dataset.mode = modeStr(); if (!live) closeMenu(h.shadowRoot); if (!build) showHud(h.shadowRoot, null); });
     if (repaint) render(); else syncChrome();
   }
-  /* M：只交互（默认）→ 两开 → 只拼装 → 静态 → 只交互 */
-  const CYCLE = [[true, false], [true, true], [false, true], [false, false]];
+  /* M：交互（默认）⇄ 静态 */
+  const CYCLE = [[true, false], [false, false]];
   /* 明暗：默认「系统」跟随系统（系统切换时跟着变）；手选亮 / 暗只管这个标签页（见下面 themePref） */
   const darkMQ = matchMedia("(prefers-color-scheme: dark)");
   /* 明暗默认永远「系统」（甲方 2026-10 起反复强调）：手选的亮 / 暗只在这个标签页里算（sessionStorage），新开一页回到系统。
@@ -1346,7 +1394,7 @@ function labStart(cfg) {
     }
     if (t.dataset.v) return Number(t.dataset.v) === selI() ? undefined : setV(Number(t.dataset.v));   // 点展开那档自己不重画
     if (t.dataset.w) return setView(t.dataset.w);
-    if (t.dataset.s) return Number(t.dataset.s) === spc() ? undefined : setSpec(Number(t.dataset.s));
+    if (t.dataset.s) return Number(t.dataset.s) === spc(spG()) ? undefined : setSpec(Number(t.dataset.s));
     if (t.dataset.r) { closePop(); return setRound(Number(t.dataset.r)); }
     if (t.dataset.flag) return t.dataset.flag === "live" ? setFlags(!flags.live, flags.build) : setFlags(flags.live, !flags.build);
     if (t.id === "noteT") return setNoting(!noting);
@@ -1433,7 +1481,7 @@ function labStart(cfg) {
     const k = e.key.toLowerCase(), n = R().list.length, np = PAGES_.length;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") return setV((selI() + (e.key === "ArrowRight" ? 1 : n - 1)) % n);
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") && np > 1) { e.preventDefault(); return setPg((pg + (e.key === "ArrowDown" ? 1 : np - 1)) % np); }
-    if (k === "s") return setSpec((spc() + (e.shiftKey ? PG().specs.length - 1 : 1)) % PG().specs.length);
+    if (k === "s") { const n = PAGES_[spG()].specs.length; return setSpec((spc(spG()) + (e.shiftKey ? n - 1 : 1)) % n); }
     if (k === "r" && PG().rounds.length > 1) return setRound((rnd() + (e.shiftKey ? PG().rounds.length - 1 : 1)) % PG().rounds.length);
     if (k === "f") return setNoting(!noting);
     if (k === "c") return setView(view === "pair" ? "one" : "pair");
@@ -1482,7 +1530,7 @@ function labStart(cfg) {
   function dwell() {
     clearTimeout(seenT);
     if (SHOT || document.hidden) return;
-    seenT = setTimeout(() => { for (const t of tiles()) markSeen(t.g, [t.r]); }, SEEN_MS);
+    seenT = setTimeout(() => { for (const t of tiles()) markSeen(t.g, [t.r]); if (onHost()) markSeen(pg, [rnd()]); }, SEEN_MS);
   }
   document.addEventListener("visibilitychange", dwell);
   const nw = `<span class="nw" title="上回看过之后改过">新</span>`;
