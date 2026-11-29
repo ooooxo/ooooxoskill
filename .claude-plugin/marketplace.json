@@ -1,0 +1,22 @@
+{
+  "name": "ooooxoskill",
+  "description": "Rainy 的个人 Claude Code 插件市场。skill 走 npx skills（见 README），这里只放必须是插件的东西。",
+  "owner": { "name": "Rainy" },
+  "plugins": [
+    {
+      "name": "dart-lsp",
+      "description": "Dart / Flutter 语言服务（dart language-server）：改 .dart 当场报错，少跑几轮 flutter analyze",
+      "version": "1.0.0",
+      "source": "./plugins/dart-lsp",
+      "category": "development",
+      "strict": false,
+      "lspServers": {
+        "dart": {
+          "command": "dart",
+          "args": ["language-server", "--protocol=lsp"],
+          "extensionToLanguage": { ".dart": "dart" }
+        }
+      }
+    }
+  ]
+}

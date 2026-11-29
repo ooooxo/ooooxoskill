@@ -60,6 +60,17 @@ npx skills add ooooxo/ooooxoskill@morii-icon
 npx skills add ooooxo/ooooxoskill@backend-discipline
 ```
 
+## Claude Code 插件（不是 skill 的那部分）
+
+| 插件 | 干什么 |
+|------|--------|
+| **dart-lsp** | 接上 `dart language-server`：改 `.dart` 当场报错。分析完常驻约 1GB，只在 Flutter 项目里按 local 范围开，[详见](plugins/dart-lsp/README.md) |
+
+```bash
+claude plugin marketplace add ooooxo/ooooxoskill
+cd <flutter 项目> && claude plugin install dart-lsp@ooooxoskill --scope local
+```
+
 ## 更新
 
 跟随本仓库的最新提交:
