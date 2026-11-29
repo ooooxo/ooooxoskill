@@ -1,86 +1,109 @@
 # Iron Laws — load-bearing rules + how to check each
 
-Every backend keeps these. Each law: the rule, *why* it's load-bearing, and the concrete check. Tag each adopted law with an ADR number in your invariants registry.
+Each law: the rule, *why* it's load-bearing, the concrete check, and the trap. Tag each adopted law with an ADR number in the invariants registry. How to enforce structurally: `ENFORCEMENT.md`.
 
 ## 1. Identity & scope come from the verified credential
 
-Data range is the authenticated subject (JWT/session claim) — **never** the request body, query param, or a model/tool argument.
+Data range = the authenticated subject (token claims: user, tenant, current company). **Never** the body, query, or a model/tool argument.
 
-- **Why**: the body is attacker-controlled. The moment scope can come from input, every endpoint is an IDOR / privilege-escalation waiting to happen.
-- **Check**: grep controllers for `userId`/`tenantId` read from `body`/`request`/args. Identity must come from `claims`/`ctx.User` only. One helper (`TryGetUserId`) all controllers reuse.
+- **Why**: input is attacker-controlled; scope from input = IDOR everywhere.
+- **Check**: identity read only from claims via one helper. Tenant id accepted only in *one* agreed position (e.g. top-level `tenantId`) so the gate can see it; middleware fills it from the token when absent; mismatch → 403, never "rewrite to the token's tenant" (that makes A-displayed / B-fetched invisible).
+- **Trap**: "current company/tenant" kept server-side per user — two devices flip each other. Put it in the token; switching = re-issue.
 
-## 2. One response envelope
+## 2. Every action declares its access; default deny
 
-Every endpoint returns one shape: `{ code, message, data }`. One global exception middleware turns any throw into that shape with a generic message. Internal exception text (SQL, paths, stack) never reaches the client.
+Each endpoint action carries **exactly one** declaration: `[Requires(code)]` (by-id routes also name the scope check), `[MemberOnly]`, `[SignedIn]`, or a reasoned `[Anonymous("why")]` / `[JudgedInside("why")]`. Undeclared → boot fails; reached anyway → 403. One filter evaluates declarations; actions never re-check.
 
-- **Why**: a uniform contract lets every client write one response handler; leaked exception text is a recon gift.
-- **Check**: no controller does its own try/catch-to-JSON; the middleware is registered first; error responses carry no `ex.Message`.
-- **Watch**: decide the wrapper shape ONCE. If clients read `response.data.x`, never ship an endpoint that returns `x` flat — that split is a silent contract break.
+- **Why**: opt-in security is forgotten on the new action; opt-out (default deny) fails closed.
+- **Check**: boot self-check over all endpoints; anonymous/judged-inside lists pinned in a test.
+- **Trap**: declaring on the controller and inheriting — a sensitive action added later silently inherits "open". Guard runs **before** model validation so unauthorized callers get 403, not a field-error oracle.
 
-## 3. The server never fires user-facing actions
+## 3. One judgment function per rule
 
-The server **stores** config and schedules **data** jobs. The online/authorized actor fires user-facing side effects (notifications, reminders, sends). No server cron that pushes a notification or "completes" something on a user's behalf.
+Every business rule with a yes/no or a "who" has **one** function ("判据只有一支"). Gate, UI candidate dropdown, "pending for me", notification routing, approval addressing and realtime audience all call it.
 
-- **Why**: server-fired user actions can't be cancelled, audited, or consented to at fire time; they create unkillable behavior and timezone bugs.
-- **Nuance**: internal data computation (GC sweeps, enrichment, batch distill) is **not** "triggering" — the law forbids firing *at users/clients*, not all background work.
-- **Check**: every `BackgroundService`/cron either only touches private data or is an explicit, opt-in job system — never silently acts on a user's stream.
+- **Why**: permission/visibility copies drift without ever erroring — one copy forgets a case and leaks or mis-routes.
+- **Check**: grep for re-implemented predicates (`WHERE ownerId == … OR …`, `OwnerCompanyId == current`); a test that compares consumers person-by-person.
+- **Trap**: "can I act" and "who should this go to" are two faces of one rule — write them over the same primitives, and document the deliberate asymmetries (e.g. owner can always act but isn't auto-routed).
 
-## 4. Hard-delete vs soft-delete is chosen per data plane, never mixed
+## 4. Tenant isolation: explicit filter + global net + tri-state scope
 
-Pick per plane and write it down: authoritative / shared / multi-actor data → **hard** delete (the row is gone). Mirrored / synced / single-owner data → **soft** delete (`DeletedAt` tombstone that propagates).
+Every tenant-owned table gets a global query filter; inserting another tenant's row throws. Scope is **tri-state**: entered one tenant / explicitly across (`AcrossTenants("why")`) / unspecified → throws on touching tenant data. New scopes (jobs, background work) must say which.
 
-- **Why**: mixing them inside one plane makes "is this gone?" unanswerable; soft-deleting shared data leaves zombies, hard-deleting synced data breaks convergence.
-- **Check**: each entity's deletion semantics is stated in CONTEXT.md; a plane doesn't contain both kinds without a recorded reason.
+- **Why**: one missing `WHERE tenantId` is a cross-customer data leak; the net catches it, the throw catches the job that forgot.
+- **Check**: bare scope creation forbidden by a source-scan test; every `IgnoreQueryFilters()` / across-tenant marker on a pinned list.
+- **Trap**: deleting the explicit filters "because the net exists" — background jobs and seeders run without ambient tenant. Same pattern applies one level down (company inside tenant): **unknown owner = out of scope**, never "visible to all".
 
-## 5. Mint / sign / generate through one function
+## 5. One envelope, one conflict vocabulary
 
-Token signing, secret reads, ID generation — **one** function each, reused by every call site. No second place that re-implements claims, expiry defaults, or signing.
+One shape for every response (`{code, message/error, data}`), one global exception middleware, no internal text to clients. Status semantics fixed once:
 
-- **Why**: two code paths = two sets of defaults = drift = the day one path forgets the new claim and forges a valid-looking token.
-- **Check**: exactly one `MintToken`/`SignX`; new issue points call it, never `new JwtSecurityToken(...)` inline.
+| case | answer |
+|---|---|
+| no permission | 403 (with a reason: not installed / no permission / suspended) |
+| out of my scope by id | 404 (don't confirm existence) |
+| field invalid | 400 |
+| unique conflict | 409 "already exists" — DB error numbers mapped only in infrastructure |
+| delete refused because referenced | 409 + `data.refs` listing **all** referrers at once (type, label, total, first N items) |
 
-## 6. Fail fast at startup
+- **Check**: no controller-local try/catch-to-JSON; DB error codes appear in one file.
+- **Trap**: refusing a delete one referrer at a time — user fixes one, hits the next. Say it all at once.
 
-Missing config, a still-placeholder secret (`CHANGE_ME`), a duplicate tool/route registration → **throw at boot**. Resolve registries at startup to validate them.
+## 6. Events leave only after commit
 
-- **Why**: a config error that surfaces at first request is a prod incident; at boot it's a failed deploy that never goes live.
-- **Check**: secret readers throw on placeholder/empty; `ToolRegistry`/`SkillRegistry` resolved in startup scope so dup names fail the deploy.
+Business write + outbox row in **one transaction**; a dispatcher reads the outbox. Data-change events are produced automatically from the change tracker and carry **identity only** (type + id); the client re-reads via REST. Delivery: monotonic `seq`, client resumes from `lastSeq`, too-old cursor → `resync`, dedupe by id.
 
-## 7. Content-address blobs behind a pluggable store
+- **Why**: publish-before-commit announces things that roll back; payload-bearing pushes become a second read surface that must re-implement permissions.
+- **Check**: no hand-written publish for data events; audience decided when a connection **joins a group** (by the one judgment function), never per-message; no "send to connection id" in dispatch (doesn't survive multiple nodes).
+- **Trap**: using the event bus for callbacks that must be consistent (approval → document state). Those go in-process, same transaction, strongly typed.
 
-Large binaries named by content hash (SHA-256), stored behind an interface (`IBlobStore` → `DiskBlobStore`, later `OssBlobStore`). Domain code knows only the hash.
+## 7. Deletion semantics chosen per data plane
 
-- **Why**: content-addressing dedupes and makes blobs immutable; the interface makes the OSS migration an impl swap, not a refactor.
-- **GC trap**: the sweep's **live-reference set must include every kind of reference** — attachments *and* avatars *and* task-progress images. Miss one class and the sweeper deletes live data. This is the most common content-store bug.
+Authoritative / shared / multi-actor → **hard**; mirrored / synced / single-owner → **soft** + tombstone. Business entities with history → explicit `Status` enum + soft delete; **no bitmask status**. Any exception (e.g. a plan that is wholly overwritten each save → hard-delete rows) is named in an ADR.
 
-## 8. Idempotency is structural
+- **Check**: each entity's deletion stated in CONTEXT.md; a plane doesn't contain both kinds without a recorded reason.
 
-Callbacks, retries, multi-device actions carry an idempotency key (Redis `SETNX` claim, or a natural-key unique constraint). A retry must never double-write.
+## 8. Mint / sign / number through one function
 
-- **Why**: payment callbacks retry, clients retry, multiple devices race — "it usually only happens once" is not a guarantee.
-- **Check**: payment-notify / job-claim paths take a key first; natural-key entities have a DB unique constraint, not app-level "check then insert".
+Token issuing, secret reading, ID and document-number generation — **one** function each. Document numbers from an atomic sequence table, never `count+1`. Secret/token comparison in constant time.
 
-## 9. One visibility predicate
+- **Why**: two code paths = two sets of defaults = the day one forgets the new claim. `count+1` collides under concurrency and after deletes.
 
-All read paths go through a single access/visibility check (`SocialAccess.VisibleX`). Controllers never hand-roll "can this user see this".
+## 9. Schema changes: expand now, contract later
 
-- **Why**: permission logic copied into N controllers drifts; one of the copies will forget a case and leak.
-- **Check**: reads compose the shared predicate; no controller writes its own `WHERE ownerId == ... OR ...`.
+- Migrations are **additive**. Dropping / renaming requires an explicit marker (`[ShrinksSchema("why, retired since vX")]`) checked by a test, and ships one release **after** the code stopped using it. If the ORM still maps it (including shadow properties), first unmap (and give non-null columns a default), drop in the next release.
+- Migrations run in a **separate one-shot process** before the new app starts, backing up first when there's something to run. The app refuses to start against an older schema; it never migrates itself in prod.
+- Big backfills are **resumable, idempotent jobs**, not migrations.
+- Squash to a baseline before migrations pile up (each carries a model snapshot); verify by diffing a schema built from the old chain vs the baseline.
+- **Why**: during a rolling/blue-green switch the old version keeps serving against the new schema. Expand-only is what makes rollback possible.
 
-## 10. Revocation isn't TTL
+## 10. Background jobs: leader-only, idempotent, attributed
 
-Token revocation = global epoch (bump to invalidate all) + per-user epoch (bump on password-change / logout-all) + subject-existence check (token's subject must still exist) — **plus** short-ish TTL, not instead of it.
+Scheduled jobs run only on the instance holding a **lease** (a row with holder + expiry as concurrency token; renew often, expire fast; can't renew = stop). Only per-instance work (realtime dispatch, the lease itself) registers as a plain hosted service — pinned by a source-scan test. Retries carry idempotency keys or hit natural-key constraints. One open instance per rule (e.g. one open maintenance order per rule).
 
-- **Why**: short TTL alone can't revoke a leaked token now; a stale token whose user was deleted must 401, not write orphan data.
-- **Check**: `OnTokenValidated` verifies subject exists + epoch ≥ current; password-change bumps per-user epoch.
+- **Why**: two instances during a deploy = every job runs twice.
+- **Nuance**: system-generated work (due maintenance → work order) is fine **as the system**, attributed and idempotent. What's forbidden is the server acting *as a user* or firing irreversible user-facing effects without that user's consent at fire time.
 
-## Cross-cutting also-rans (adopt as needed)
+## 11. Fail fast at boot
 
-- **Rate-limit in buckets**: auth (by IP, against stuffing) · per-user (against abuse) · expensive endpoint (by cost, against cost-DoS).
-- **Security headers + input sanitizing** at the boundary: `nosniff` / `DENY` / referrer policy; strip NUL / malformed bytes before they reach handlers.
-- **Schema changes via migrations only**: `ef migrations add` (or equivalent) — never hand-edit the snapshot.
-- **Naming/format conventions stated once** (e.g. async methods un-suffixed, single-statement `if`/`catch` inline) so style never gets re-debated in review.
+Missing connection string, placeholder secret, unclosed registry, undeclared action, duplicate key, schema behind code → throw before the first request. No warn-and-continue, no fallback default.
 
-## The invariants registry (CLAUDE.md「关键不变量」)
+- **Corollary**: health check must actually touch the dependency (one DB query), not just "process alive".
 
-Keep one list of the load-bearing rules, each **one line, tagged with its ADR**. It is the single place a new contributor (or agent) learns what must stay true. A rule that isn't in the registry isn't enforced — it's folklore. When an ADR amends a rule, edit the line and re-tag.
+## 12. Revocation isn't TTL
+
+Global epoch (bump = invalidate all) + per-user/account state checked on validation (disabled/deleted = cut now) + short TTL. Long-lived streams re-validate periodically.
+
+- **Trap**: caching "what this user may do" across requests and relying on **invalidation** to keep it right — every entry point that changes grants must clear it; miss one and it's a silent privilege window that never errors. Either cache within the request (re-judge every few seconds on long streams), or accept a **TTL-bounded** window explicitly in an ADR (e.g. positive-existence cache ≤ 60s, never cache "doesn't exist"). The bound is the guarantee, not the invalidation.
+
+## Cross-cutting (adopt as needed)
+
+- **Pagination has one shape** (`page` + `page_size`, default and max fixed); filters that affect rows run server-side; an unpaginated list must be bounded and say why.
+- **Rate-limit buckets**: auth by IP · per-user · expensive endpoints by cost.
+- **Dependencies on a whitelist**: each package states why it exists; versions in one central file.
+- **Seeds create-if-missing, never correct existing data.**
+- **Front-end filtering is convenience, not a barrier.**
+
+## The invariants registry
+
+One line per load-bearing rule + its ADR number, in CLAUDE.md (or equivalent). It is an **index**: if a row grows past a sentence or two, the detail belongs in the ADR. A registry too big to read every session stops being read — and a rule not in the registry is folklore.

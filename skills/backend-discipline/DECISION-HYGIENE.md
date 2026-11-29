@@ -17,7 +17,7 @@ A soft rule (comment, prompt instruction, "we agreed to…") that has been viola
 
 - **Why**: soft rules degrade. Reviewers miss them; new code doesn't know them; prompts get edited.
 - **Example**: "never write the *other*-person nickname into the *self* address slot." Prompt fences failed three times → add a hard guard in the writer that rejects any value matching a known friend remark. Structure caught what three prompt revisions couldn't.
-- **Move**: when you catch yourself writing "remember to…", stop and ask "what would make forgetting impossible?"
+- **Move**: when you catch yourself writing "remember to…", stop and ask "what would make forgetting impossible?" The mechanism menu is `ENFORCEMENT.md`.
 
 ## 3. Narrow exception + guards (not a broad loosening)
 
@@ -25,6 +25,7 @@ When a real case forces breaking a rule, open the **narrowest possible hole**, f
 
 - **Example**: "synced data is append-only, never re-checked for duplicates" — but one list-append flow genuinely needs a pre-check. Solution: a *narrow* precheck that fires **only when the user names a specific collection**; event-stream writes still never dedup. The general rule stands; the exception is bounded and guarded.
 - **Tell**: if your fix changes a rule's behavior for cases it wasn't about, it's too broad. Shrink it.
+- **Shape**: the hole is a **named marker with a reason string** (`[AcrossCompanies("group summary")]`), pinned on a list in a test, never an implicit gap or a config flag (`ENFORCEMENT.md` §named escape hatch).
 
 ## 4. Orthogonality — never let two meanings share one field
 
@@ -48,18 +49,47 @@ A retired concept/word is **pruned**. It never silently reappears. To bring it b
 - **Why**: zombie concepts (re-added retired words, half-revived features) create two mental models of the system at once. The ADR trail is the only source of "is this alive?".
 - **Check**: retired words live in CONTEXT.md `_Avoid_` lists; a PR reintroducing one needs an ADR or it's rejected.
 
-## 7. Derive, don't store
+## 7. Derive, but snapshot at commitment
 
-Anything a client can compute from raw facts (counts, streaks, digests, relative times, display strings) is **derived client-side**. The server ships raw facts and stores zero presentation state.
+Anything computable from raw facts (counts, stages, digests, display strings) is **derived**, not stored. **Except at commitment points**: when a document is issued / released / approved, it freezes the basis it was issued against (process steps, product header, price, flow version) as its own snapshot. Later edits to the master data must not rewrite history.
 
-- **Why**: every stored derived value is a consistency liability — it can disagree with its source. Not storing it makes the disagreement impossible.
-- **Boundary**: the one thing the server *does* store is what it must arbitrate (authoritative counts like vote tallies). Presentation is never that.
+- **Why**: a stored derived value can disagree with its source; a live reference from a committed document lets a master-data edit silently change what was agreed.
+- **Test**: "if the source changes tomorrow, should this record change?" Yes → derive. No → snapshot at commit.
+- **Boundary**: what the server must arbitrate (authoritative tallies, locked month-end figures) is stored; presentation never is. A period that is still open is computed live; locking it writes the snapshot.
 
 ## 8. Honest degradation
 
 When data/context is genuinely missing, **say so** — never fabricate to look complete. Choose the failure direction deliberately: **fail-open** for availability where safe (a DB blip shouldn't lock out all valid users), **fail-closed** for security (an unverifiable token is rejected).
 
 - **Example**: subject-existence check caches only *positive* existence (60s), never caches "doesn't exist"; on DB timeout it fails **open** (the request already passed signature validation, downstream writes fail anyway). One transient read never locks out the whole user base.
+
+## 9. Fail closed on unknowns
+
+When the input to a safety decision is missing or ambiguous, the answer is **no**: empty owner → out of scope; empty operator list → deny everyone; lease not renewed → stop the jobs; cannot determine current company → refuse to create the document; topic name not recognised → not subscribed (reported back, not guessed).
+
+- **Anti-example**: "owner is null, so show it to everyone" / "fall back to the whole tenant". The fallback is the leak.
+- **Distinguish from §8**: fail-open is only for availability of an *already-verified* request; anything that widens access fails closed.
+
+## 10. Facts drive state; humans only do what facts can't
+
+A status that follows from facts (order stage from work completion, delivery, payment) is **recomputed by one function** from those facts; people can only do what facts can't express (cancel, override with reason). Same for numbers produced with AI: **the system computes the numbers, the model only writes the rationale**.
+
+- **Why**: a hand-set status and the facts disagree within a week; a model-produced number can't be audited.
+
+## 11. Placement ladder for a new need
+
+Decide where a new requirement lives, in order: existing module + **configuration** → existing module opens an **extension point**, the difference lives in an optional module → **new optional module**, off by default, depending only on the core's public ports → when a **second** tenant needs it, promote and generalize.
+
+- **Never**: branch on tenant id/name in shared code; fork per customer; delete one tenant's feature to simplify the core for another.
+- Behaviour changes in shared modules: per-tenant flag, new tenants get the new default, old tenants keep the old until switched, then delete the old branch (with a deadline).
+- Settings are declared by the **owning module** (`key, default, validation`), stored only as overrides; the core never knows module settings.
+
+## 12. Reuse the pipeline, don't re-judge
+
+When building a composite path (batch endpoint, aggregator, assistant tool, export), route each part **through the existing pipeline** (loopback with the original credential, same access filter) instead of re-implementing the checks inside the composite.
+
+- **Example**: a batch-read endpoint that replays each GET through the full middleware stack contains zero access logic — so it can't drift from it.
+- **Same idea for caches**: cache **after** the access check, keyed by the caller's **access profile** (codes + scope + current company), dependencies captured automatically from the tables actually read; never cache "my …" endpoints; values driven by the clock declare a deadline. Fix the slow query first — a cache is not a cover-up.
 
 ## The meta-rule
 

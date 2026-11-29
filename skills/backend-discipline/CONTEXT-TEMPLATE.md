@@ -2,7 +2,13 @@
 
 CONTEXT.md is the project's domain dictionary: one place where every term has **one** meaning, and every wrong model is explicitly listed as `_Avoid_`. It is read before code, kept current with code, and cited by ADRs.
 
-The *mechanics* of sharpening a term (find the real concept, name it, separate it from neighbors) belong to the **`domain-modeling`** skill — invoke it for the hard cases. This template is the backend-flavored skeleton + the discipline rules.
+## Sharpening a term (do this while talking, write it down the moment it settles)
+
+- **Challenge against the file**: a word used differently from its entry → say so now ("CONTEXT says X, you mean Y — which?").
+- **Split fuzzy words**: "account" → Customer or User? Propose the precise term; the other goes to `_Avoid_`.
+- **Probe with a concrete scenario** at the boundary (partial cancel, empty owner, second tenant) until the definition decides it.
+- **Cross-check the code**: if the code disagrees with what was just said, surface it before writing either down.
+- Keep implementation out: CONTEXT says what a thing *is*; how it's built lives in the ADR.
 
 ## Why the `_Avoid_` line is the whole point
 
@@ -55,7 +61,7 @@ to onboard a human or an agent.)
 
 - **One word, one meaning.** If a word is doing two jobs, split it and list the loser in `_Avoid_`.
 - **Retired words live forever in `_Avoid_`.** Pruned concepts are named so they're never silently reintroduced (hygiene law 6).
-- **Every term names its plane + deletion semantics.** That's where iron-law 4 (hard vs soft) gets pinned per entity.
+- **Every term names its plane + deletion semantics.** That's where iron-law 7 (hard vs soft) gets pinned per entity.
 - **Cite ADRs inline.** `(ADR 0030)` next to the rule it established — the dictionary and the decision log stay welded.
 - **The example dialogue is not decoration.** It's the highest-bandwidth onboarding artifact; write the questions newcomers actually ask.
 - **Keep it current.** A CONTEXT.md that lags the code is worse than none — it teaches the wrong model confidently. Updating it is part of the change, not a follow-up.
