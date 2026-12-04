@@ -570,10 +570,10 @@ const ctx = {
   locate(note) { if (!note) return ring(null); const f = faces().find((x) => faceKey(x) === note.face); ring(f ? A.resolve(f.root, note.a).el : null); },
   drop(note) { notes = notes.filter((x) => x !== note); store.set("notes", notes); after(); },
 };
-/* ---------- 台子版面（台子稿 docs/lab/台子 R2 挑的「其余进顶条」）：顶条（全部界面钮 · 用 / 比 · 标注 · 回话 · 情况 · 明暗）· 左栏（这次的界面 · 这个界面的轮次 · 档 · 滑块）· 右下（标注 → 发送）；
+/* ---------- 台子版面（台子稿 docs/lab/台子 R2 挑的「其余进顶条」）：顶条（全部界面钮 · 用 / 比 · 标注 · 情况 · 明暗）· 左栏（这次的界面 · 这个界面的轮次 · 档）· 右上滑块 · 右下（回话气泡 → 标注 → 发送）；
    自己一个影子，只用 --lab-*，不读项目 token（ADR 0001 第 15 条） ---------- */
 function makeChrome(ctx) {
-  const TOP = 52, GAP = 10, SIDE = 264, KNW = 260;   // 顶条高 · 岛离窗边 · 左栏宽（用户嫌 330 太宽）· 右上滑块岛宽
+  const TOP = 52, GAP = 10, SIDE = 264, KNW = 260;   // 顶条高 · 岛离窗边 · 左栏宽· 右上滑块岛宽
   const IC = { pen: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>', up: '<path d="M12 19V5M6 11l6-6 6 6"/>', x: '<path d="M7 7l10 10M17 7L7 17"/>', down: '<path d="M6 9l6 6 6-6"/>',
     l: '<path d="M15 5l-7 7 7 7"/>', r: '<path d="M9 5l7 7-7 7"/>',
     keys: '<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M8 14h8"/>', theme: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>' };
