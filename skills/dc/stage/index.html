@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>完整稿</title>
+<!-- 干什么：完整稿的引擎页（服务把 /docs/lab/<app>/ 发成这一页）。怎么跑：经对照版服务打开。需要什么：/__dc/engine.js。 -->
+<style>
+  html, body { margin: 0; min-height: 100%; }
+  body { --lab-ground: #0d0d0f; --lab-dot: rgb(255 255 255 / .09); background: var(--lab-ground) radial-gradient(var(--lab-dot) 1px, transparent 1.2px) 0 0 / 16px 16px; }
+  html[data-theme="light"] body { --lab-ground: #fff; --lab-dot: rgb(0 0 0 / .09); }   /* 台子跟着稿子的明暗走（旧台子也是） */
+  body:not(.shot) #dc-stage { position: fixed; inset: var(--in-top, 0) var(--in-right, 0) var(--in-bottom, 0) var(--in-left, 0); overflow: auto; scrollbar-width: none;
+    display: flex; flex-wrap: wrap; align-content: safe center; align-items: flex-start; justify-content: safe center; gap: 24px; padding: 24px; box-sizing: border-box; }
+  body.shot #dc-stage { display: flex; flex-wrap: wrap; align-items: flex-start; }
+  body.shot.cmp #dc-stage { padding: 16px; gap: 28px 16px; }
+  .dc-fit > .host { transform-origin: 0 0; }
+  body:not(.shot) .dc-dev { overflow: hidden; border-radius: 32px; box-shadow: 0 0 0 1px rgb(127 127 127 / .22), 0 30px 80px rgb(0 0 0 / .35); }   /* 一台设备的边：深色稿压在深色底上也看得出边 */
+  .dc-tile { display: flex; flex-direction: column; gap: 8px; }
+  .dc-tile > b { font: 500 12px/16px -apple-system, system-ui, sans-serif; color: #8b8d93; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+<script type="module" src="/__dc/engine.js"></script>
+</head>
+<body><main id="dc-stage"></main></body>
+</html>

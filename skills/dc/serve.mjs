@@ -1,18 +1,19 @@
 // 干什么：对照版服务——托管项目目录，在 /__lab/lab.js · lab.css 下发台子（与本文件同目录）；对照页或台子一改，开着的页面自动刷新；页面「发送」的标注排队，agent 用 /__lab/wait 取、/__lab/say 回话；没人用了自己关。
 // 怎么跑：本机 node 进程（开发工具，不进 Docker），用同目录 lab.sh <项目根> 起（端口自动分、幂等、pid 与日志它管）。
 // 需要什么：Node 18+，零依赖。参数全走环境变量：LAB_PORT（lab.sh 分）· LAB_WATCH（盯哪个子目录，默认 docs/lab）·
-//          LAB_IDLE_MIN（没人看多久自己关，默认 15 分钟）· LAB_POLL_MS（有页面开着时多久看一次文件，默认 400）·
+//          LAB_IDLE_MIN（没人看多久自己关，默认 60 分钟）· LAB_POLL_MS（有页面开着时多久看一次文件，默认 400）·
 //          LAB_IMG_DIR（标注参考图存哪，lab.sh 给 ~/.local/state/dc-lab/img/<项目>；不在项目里，不进仓库）。
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { stage } from "./stage/api.mjs";
 
 const ROOT = path.resolve(process.argv[2] ?? ".");
 const APP = path.dirname(new URL(import.meta.url).pathname);   // 台子（lab.js / lab.css）和本文件放在一起
 // Token.css：项目 token 里没有台子那套角色变量时，台子自己补（lab.js 开头）；motion.js：动态稿的时间轴与播放条（MOTION.md）
-const HARNESS = new Set(["lab.js", "lab.css", "Token.css", "motion.js"]);
+const HARNESS = new Set(["lab.js", "anchor.js", "lab.css", "Token.css", "motion.js"]);   // anchor.js：标注锚点，lab.js 用 import() 取
 /* /__lab/lab-ui.css（lab.css 第一行 @import）：Token.css 两份——
    ① 放进最低的 lab-fallback 层：项目 token 缺的角色由它补（项目自己有的照样盖过它）；
    ② 同一套值钉在 .lab-ui（台子自己的界面）上：台子的长相不跟项目 token 走，项目缺几个、同名不同义都不坏（2026-11-25：Hrige / Morii 缺 --chin-glass，岛全透明） */
@@ -23,7 +24,7 @@ const labUi = () => {
 };
 const PORT = Number(process.env.LAB_PORT ?? 4777);
 const WATCH = path.join(ROOT, process.env.LAB_WATCH ?? "docs/lab");
-const IDLE_MIN = Number(process.env.LAB_IDLE_MIN ?? 15);
+const IDLE_MIN = Number(process.env.LAB_IDLE_MIN ?? 60);
 const POLL_MS = Number(process.env.LAB_POLL_MS ?? 400);
 const IMG = process.env.LAB_IMG_DIR;
 const IMG_EXT = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp" };
@@ -75,14 +76,15 @@ function hand() {
 }
 /* 自动关：没有看得见的页面、没批排队，连续 IDLE_MIN 分钟就退出；要用时 lab.sh 再起，端口不变。
    ⛔ 挂着的 agent 不算有人在用：会话常挂着几天不关，算进去服务就永远不关（2026-11-25 之前 42 次全靠 reaper 闲 2 小时强停）。
-   退出前给挂着的 wait 回 {"关了"}，agent 据此不再挂、不重起——否则每 15 分钟起一次关一次、白唤醒一次 */
+   退出前给挂着的 wait 回 {"关了"}，agent 据此不再挂、不重起——否则每 60 分钟起一次关一次、白唤醒一次 */
 let busyAt = Date.now();
 function idleCheck() {
-  if (pages.size || seenPolls() || queue.length) return void (busyAt = Date.now());
+  if (pages.size || seenPolls() || queue.length || dc.busy()) return void (busyAt = Date.now());
   if (Date.now() - busyAt < IDLE_MIN * 60_000) return;
   const why = `闲了 ${IDLE_MIN} 分钟没人看，服务自己关了；要用时 lab.sh 再起（端口不变，页面刷新就接上）`;
   console.log(why);
   for (const w of waiters) w.res.end(JSON.stringify({ 关了: why }) + "\n");
+  dc.closing(why);
   process.exit(0);
 }
 const body = (req) => new Promise((ok, no) => { let s = ""; req.setEncoding("utf8"); req.on("data", (c) => (s += c)); req.on("end", () => ok(s)); req.on("error", no); });
@@ -137,7 +139,8 @@ function scan(dir, out = new Map()) {
   for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
     if (d.name.startsWith(".")) continue;
     const f = path.join(dir, d.name);
-    if (d.isDirectory()) scan(f, out); else out.set(f, stamp(f));
+    if (d.isDirectory()) { if (!fs.existsSync(path.join(f, "app.json"))) scan(f, out); }   // 完整稿目录归 stage/api.mjs 自己盯（只热换改到的那一档）
+    else out.set(f, stamp(f));
   }
   return out;
 }
@@ -187,9 +190,19 @@ function serveFile(res, p) {
   });
 }
 
+/* 交互稿的状态快照（一批里的「快照」号 → 路线 + 数据）：截图模式 ?shot&st=<号> 走回那一步。只在内存，服务关了就没 */
+const snaps = new Map();
+const dc = stage({ ROOT, WATCH, STATE: process.env.LAB_STATE_DIR, json, body });
+
 setInterval(() => { watchOff(); idleCheck(); }, 10_000);
 http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://x"), p = u.pathname;
+  if (p.startsWith("/__dc/") || dc.owns(p)) return dc.route(req, res, u);
+  if (p === "/__lab/snap") {
+    if (req.method === "POST") { for (const [k, v] of Object.entries(JSON.parse(await body(req)))) snaps.set(k, v); return json(res, { ok: true }); }
+    const s = snaps.get(u.searchParams.get("id"));
+    return s ? json(res, s) : json(res, { error: "没有这个快照（服务重启过就没了）" }, 404);
+  }
   if (p === "/__lab/ping") return json(res, { root: ROOT, watch: path.relative(ROOT, WATCH), pages: [...pages.values(), ...(livePolls(), [...polls.values()].map((x) => x.pg))], waiters: waiters.length });
   if (p === "/__lab/state") {
     // 页面每 1.5 秒来问一次：这一页此刻的版本（变了就刷新）+ agent 最后一句话；问完就走，不占连接

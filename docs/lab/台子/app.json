@@ -1,0 +1,1 @@
+{ "name": "台子", "start": "台子", "device": { "w": 1280, "h": 800 }, "themes": ["dark", "light"], "tokens": "/skills/dc/Token.css", "target": "web" }

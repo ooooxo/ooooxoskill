@@ -2,62 +2,62 @@
 
 交之前自己先看一遍：**每条样本 × 明暗全景 → 病灶放大 → 动效逐帧 → 交互与拼装 → 交互中途**。
 模板的 localStorage 值一律 `JSON.stringify` 存（直接塞裸字符串，页面 `JSON.parse` 会抛错）；样本在 Shadow DOM 里，取元素走 `host.shadowRoot`。
-下面每段都是一发独立的 `ego-browser nodejs <<'EOF' … EOF`（heredoc 体是 ESM，`import` 不用 `require`）。
+下面每段都是一发独立的 `ego-browser nodejs <<'EOF' … EOF`（heredoc 体是 ESM，`import` 不用 `require`）。开头都是
+`const task = await taskSpace('lab-<topic>'), page = task.page('p1');`（同一轮同一个名字，接着用同一个空间）；页面里的事放进 `page.evaluate(() => …)`，它直接回 JSON 能表示的值。
 
 ## 1. 全景：每条样本 × 明暗（页面默认单看一档；验收全景先存 `w = "all"` 平铺全部，或按 `A`）
 
 ```js
-await useOrCreateTaskSpace('lab-<topic>');
-await cdp('Emulation.setDeviceMetricsOverride', { width: 1560, height: 940, deviceScaleFactor: 1, mobile: false });
+const task = await taskSpace('lab-<topic>'), page = task.page('p1');
+await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1560, height: 940, deviceScaleFactor: 1, mobile: false });
 /* 截图一律走截图模式 ?shot：状态只从地址读、只活在内存里，不读也不写 localStorage —— ego 的档案可能就是用户的浏览器，
    用户正开着的那页（选档、样本、明暗、标注）一点不受影响。参数：g 界面（名或序号）· r 轮号（1 起，缺省最新）· v 档 · s 样本（名或序号）·
    t light|dark · w one|pair|all|pages · bare（只留舞台，不画顶条和左右栏） */
 for (const t of ['light', 'dark']) for (let s = 0; s < 3; s++) {
-  await openOrReuseTab(`<地址>/docs/lab/<topic>.html?shot&w=all&s=${s}&t=${t}`);   // <地址> = lab.sh 打印的那行（SKILL ⑦）；台子从服务取，file:// 打不开
-  await new Promise(r => setTimeout(r, 1200));   // 首屏有逐格入场，后台标签更慢
-  console.log(await captureScreenshot('/tmp/lab-s' + s + '-' + t + '.png'));
+  await page.goto(`<地址>/docs/lab/<topic>.html?shot&w=all&s=${s}&t=${t}`);   // <地址> = lab.sh 打印的那行（SKILL ⑦）；台子从服务取，file:// 打不开
+  await page.waitForFunction(() => document.querySelector('.host') && document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity), undefined, { timeout: 8000 });   // 等逐格入场跑完
+  console.log(await page.screenshot({ path: '/tmp/lab-s' + s + '-' + t + '.png' }));
 }
 ```
 
 拍完用 Read 真的打开每一张看。逐格找：折行 · 一个控件独占一行 · 字截断 · 竖线 / 列错位 · 按钮读成字 · 空态塌陷。
 顶条的比例 % 也看一眼：变琥珀色 = 放不下、保底 60% 滚动看，就是格子宽高（`tile`）默认值定大了。
-换主题后立刻拍会拍到过渡中途的混色，等 700ms 以上再拍。
-明暗默认跟随系统（存的是 `"auto"`）；验跟随用 `cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] })`。
+换主题后立刻拍会拍到过渡中途的混色，用上面那条 `waitForFunction` 等过渡跑完再拍。
+明暗默认跟随系统（存的是 `"auto"`）；验跟随用 `page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] })`。
 
 ## 2. 放大裁切（看 1px 的发丝、凹角、影）
 
 ```js
 import { writeFileSync } from 'node:fs';
-const s = await cdp('Page.captureScreenshot', { format: 'png', clip: { x, y, width, height, scale: 3 } });
+const s = await page.cdp('Page.captureScreenshot', { format: 'png', clip: { x, y, width, height, scale: 3 } });   // page.screenshot 的 scale 不是倍数，放大走 CDP
 writeFileSync('/tmp/lab-zoom.png', Buffer.from(s.data, 'base64'));
 ```
 
 - `scale` 写在 **`clip` 里面**；写成兄弟参数会挂，之后整个截图管线都会超时。
 - 不开 `captureBeyondViewport`（会把面的底色渲丢）。
-- 元素位置用 `js()` 取 `getBoundingClientRect()`，**返回 `JSON.stringify(...)` 的字符串**再 `JSON.parse`，对象直接回来常是 `{}`。
+- 元素位置用 `page.evaluate(() => { const r = ….getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })` 取；直接回 `DOMRect` 会是 `{}`，拆成普通对象。
 - 样本里的元素：`document.querySelector('.host[data-vk="0.0.2"]').shadowRoot.querySelector('…')`（`vk` = 界面.轮.档）。
 - 台子：顶条 `#topbar`、滑条栏 `#dock`，各裁一张 `scale: 2` 看刻度、刻痕、色块。
 
 ## 3. 动效逐帧（Morii 的验法：接管 rAF 与时钟，手动步进）
 
 ```js
-await js(String.raw`(() => {
+await page.evaluate(() => {
   window.__q = []; window.__t = 1000;
   window.requestAnimationFrame = (cb) => { window.__q.push(cb); return window.__q.length; };
   performance.now = () => window.__t;
   window.__step = (n) => { for (let i = 0; i < n; i++) { window.__t += 16.7; const q = window.__q; window.__q = []; q.forEach((cb) => cb(window.__t)); } };
   dispatchEvent(new KeyboardEvent('keydown', { key: 'p' }));
-})()`);
+});
 let done = 0;
 for (const f of [3, 6, 9, 13, 40]) {
-  await js('window.__step(' + (f - done) + ')'); done = f;
-  const s = await cdp('Page.captureScreenshot', { format: 'png', clip: { x, y, width, height, scale: 2 } });
+  await page.evaluate((n) => window.__step(n), f - done); done = f;
+  const s = await page.cdp('Page.captureScreenshot', { format: 'png', clip: { x, y, width, height, scale: 2 } });
   writeFileSync('/tmp/lab-f' + f + '.png', Buffer.from(s.data, 'base64'));
 }
 ```
 
 后台标签的 rAF 被节流到约 1fps，**实时录的动画不作数**，只认步进出来的帧。
-`String.raw` 里照样会做 `${}` 插值、也不能再嵌反引号 —— 页面侧拼串一律用 `+`。
 中间帧要成立：形没有尖刺、内容不露出液体外、过冲不穿墙。
 
 ## 3½. 交互与拼装（默认只开交互）
@@ -65,19 +65,18 @@ for (const f of [3, 6, 9, 13, 40]) {
 CDP 拖动时 `mouseMoved` 必须带 `button: 'left', buttons: 1`，否则页面收不到拖动。
 
 ```js
-const R = (q) => js(String.raw`(() => { const r = document.querySelector('.host[data-vk="0.0.2"]').shadowRoot.querySelector('${q}').getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`).then(JSON.parse);
+const R = (q) => page.evaluate((q) => { const r = document.querySelector('.host[data-vk="0.0.2"]').shadowRoot.querySelector(q).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, q);
 const b = await R('[data-act]');
 // 轻点：应该点到按钮（滑条栏「记录」+1），格子被选中
-await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: b.x, y: b.y, button: 'left', clickCount: 1 });
-await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', clickCount: 1 });
+await page.mouse.click(b.x, b.y, { label: 'tap sample button' });
 // 按住拖：零件跟走、不再记一次点击；松手吸格，刷新后位置还在
-await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: b.x, y: b.y, button: 'left', clickCount: 1 });
-for (let i = 1; i <= 8; i++) await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b.x + i * 15, y: b.y + i * 12, button: 'left', buttons: 1 });
-await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x + 120, y: b.y + 96, button: 'left', clickCount: 1 });
-console.log(await js("localStorage.getItem('lab.<topic>.L0.0.2')"));
+await page.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: b.x, y: b.y, button: 'left', clickCount: 1 });
+for (let i = 1; i <= 8; i++) await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b.x + i * 15, y: b.y + i * 12, button: 'left', buttons: 1 });
+await page.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x + 120, y: b.y + 96, button: 'left', clickCount: 1 });
+console.log(await page.evaluate(() => localStorage.getItem('lab.<topic>.L0.0.2')));
 ```
 
-撤回：发真键 `cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', modifiers: 4, windowsVirtualKeyCode: 90 })`（4 = ⌘，8 = ⇧），
+撤回：发真键 `page.keyboard.press('Meta+z')`（⇧ 加 `Shift+`），
 每撤一步核一次存储（`ps<界面>.<轮>` / `L<界面>.<轮>.<档>`）和刻度轨游标上的数；两次改动之间隔开 500ms 以上，不然会并成一步。
 记录：点一下样本 + 拉一条刻度轨 + 挪一个零件 → 顶条「记录」弹层里三条按时间混排（字形 · 章 · 改前 → 改后 / 坐标 · 等宽时刻）；
 ⌘Z 一下最后那条变灰，再做一次新改动灰条消失。滑条栏：选中有私有参数的档（数字键），它那几条出现在共用的后面；换到没有的档就消失。
@@ -90,25 +89,22 @@ console.log(await js("localStorage.getItem('lab.<topic>.L0.0.2')"));
 整条链路一次验完，验的就是用户每天走的那条路：
 
 ```bash
-curl -s <地址>/__lab/wait   # run_in_background：页面发了才退出
+~/.claude/tools/waitfor -p -l dc-wait -t 等标注 0 -- curl -s '<地址>/__lab/wait?page=/docs/lab/<topic>.html'   # run_in_background：页面发了才退出
 ```
 
 ```js
 // 页面里：F 进标注 → 点一个组件 → 写一句 → ⏎ → 右下角发送
-const at = JSON.parse(await js(String.raw`(() => { const root = document.querySelector('.host').shadowRoot;
-  const el = root.querySelector('[data-act]'); const r = el.getBoundingClientRect();
-  return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`));
-await js("dispatchEvent(new KeyboardEvent('keydown', { key: 'f' }))");
-await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
-await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 });
-await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 });
-await cdp('Input.insertText', { text: '这里要改：测试' });
-await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-console.log(await js("localStorage.getItem('lab.<topic>.n')"));   // 一条 state: open
-await js("document.getElementById('fab').click()");
+const at = await page.evaluate(() => { const r = document.querySelector('.host').shadowRoot.querySelector('[data-act]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+await page.keyboard.press('f');
+await page.mouse.click(at.x, at.y, { label: 'pin a note' });
+await page.keyboard.type('这里要改：测试');
+await page.keyboard.press('Enter');
+console.log(await page.evaluate(() => localStorage.getItem('lab.<topic>.n')));   // 一条 state: open
+await page.evaluate(() => document.getElementById('fab').click());
 ```
 
-- wait 那条后台任务应当立刻带着 JSON 退出：`标注[0].要改` 是刚写的那句，`组件 / 路径 / 原文` 指得到那个元素，`选档` 列着每个界面当前的档。
+- wait 那条后台任务应当立刻带着 JSON 退出：`标注[0].要改` 是刚写的那句，`在 / 组件 / 路径 / 原文` 指得到那个元素（交互稿还有 `画面 / 路线 / 数据`），`选档` 列着每个界面当前的档。
+- 标注锚点本身（抽屉、菜单、嵌块里的小元素，刷新、插行、删行之后落在哪）有自动验收：`skills/dc/test/anchor.sh`，改了 `anchor.js` 或台子的标注就跑它。
 - 页面上那枚点变灰（`state: sent`）。
 - 改一下页面文件 → 页面自己刷新（`performance.getEntriesByType('navigation')[0].type === 'reload'`），选中档、页面、标注都还在。
 - `curl --data-binary '测试回话' …/__lab/say` → 右下角冒出这句（带 × 收起）；灰点消失；「记录」多一条回话。
@@ -120,14 +116,16 @@ await js("document.getElementById('fab').click()");
 - 点跟着组件动：在抽屉 / 单据里打一个点，关掉它——过渡跑到一半时点的位移等于组件的位移（ego 窗口在后台时 rAF 掉到约 1 帧 / 秒，别逐帧采样，
   用 `shadowRoot.getAnimations()` 把过渡 `pause()` 在一半、`currentTime` 定住再比），收起后点藏起来或滑出格子被剪掉，再打开点回原位。
 
-
+## 4. 悬停 / 按下的中途与停稳
 
 ```js
-await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-await new Promise(r => setTimeout(r, 60));   // 中途
-// 拍一张
-await new Promise(r => setTimeout(r, 600));  // 停稳
-// 再拍一张
+await page.mouse.move(x, y, { label: 'hover target' });
+// 中途：把格里的过渡定在一半再拍，不靠等时间（后台标签 rAF 约 1 帧 / 秒，等出来的中途不作数）
+await page.evaluate(() => document.querySelector('.host').shadowRoot.getAnimations().filter((a) => a.effect.getTiming().iterations !== Infinity).forEach((a) => { a.pause(); a.currentTime = a.effect.getComputedTiming().endTime / 2; }));
+console.log(await page.screenshot({ path: '/tmp/lab-mid.png' }));
+// 停稳：放完再拍
+await page.evaluate(() => document.querySelector('.host').shadowRoot.getAnimations().filter((a) => a.effect.getTiming().iterations !== Infinity).forEach((a) => a.finish()));
+console.log(await page.screenshot({ path: '/tmp/lab-end.png' }));
 ```
 
 ## 5. 拼成一张对照条
@@ -150,7 +148,7 @@ PY
 要验「点了之后怎样」这种只能在普通模式下做的交互（打标注、拼装换位），换一个 `KEY` 前缀的副本页（放 `docs/` 下但别放进 `docs/lab/`，免得触发用户那页刷新），验完删副本。
 换明暗后要拍图，等过渡跑完再拍（`waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity))`），别拍到半截混色。
 
-最后单独一发：`await completeTaskSpace(id, { keep: false })`，不留浏览器挂着。然后 `/usr/bin/open` 给用户。
+最后单独一发：`await (await taskSpace('lab-<topic>')).finish({ keep: [] })`，不留浏览器挂着（`keep` 只收数组）。然后 `/usr/bin/open` 给用户。
 
 ## 7. ego 证明不了的
 

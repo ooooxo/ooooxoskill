@@ -39,7 +39,14 @@ const ic = (n, s = 16) => `<svg class="ic" width="${s}" height="${s}" viewBox="0
    pa(id, 名) 是属性，直接写在元素上：<button ${pa("send", "发送")}>；part(id, 名, html, cls?) 是给一组外面套一层壳 */
 const pa = (id, name) => `data-part="${id}" data-name="${name}"`;
 const part = (id, name, html, cls = "") => `<div class="shell ${cls}" ${pa(id, name)}>${html}</div>`;
-Object.assign(window, { ICON, ic, pa, part, labStart });
+/* 标注锚点在 anchor.js（ES 模块，新引擎也用）：台子是普通脚本只能 import() 异步取，labStart 等它到了再起 */
+let A = null;
+const anchorReady = import("/__lab/anchor.js");
+/* 截图模式带 st=<快照号>：交互稿走回标注时那一步（路线 + 数据），号在一批的「快照」字段里，dc shot --st 用 */
+let SHOT_RT = null;
+const SHOT_RT_ID = new URLSearchParams(location.search).get("st");
+const snapReady = SHOT_RT_ID ? fetch("/__lab/snap?id=" + SHOT_RT_ID).then((r) => { if (!r.ok) throw new Error("没有这个快照：" + SHOT_RT_ID); return r.json(); }).then((x) => { SHOT_RT = x; }) : null;
+Object.assign(window, { ICON, ic, pa, part, labStart: (cfg) => Promise.all([anchorReady, snapReady]).then(([m]) => { A = m; labStart(cfg); }) });
 
 /* 台子的骨架：labStart 时插进 <body> 最前面 */
 const SKELETON = `
@@ -100,7 +107,7 @@ const SKELETON = `
 function labStart(cfg) {
   layerProject();
   /* 截图模式（?shot）：状态只活在内存里、从地址读，不读也不写本机存储 —— agent 截图不会改到用户正开着的那页（档、样本、明暗、标注）。
-     ?shot&g=<界面名或序号>&r=<轮号，1 起>&v=<档序号>&s=<样本名或序号>&t=light|dark&w=one|pair|all|pages&bare（只留舞台） */
+     ?shot&g=<界面名或序号>&r=<轮号，1 起>&v=<档序号>&s=<样本名或序号>&t=light|dark&w=one|pair|all|pages&bare（只留舞台）&pk=<子界面:轮.档,…> */
   const Q = new URLSearchParams(location.search), SHOT = Q.has("shot");
   if (Q.has("bare")) document.body.classList.add("bare");
   document.body.dataset.mode = "live";
@@ -192,6 +199,12 @@ function labStart(cfg) {
     if (Q.has("v")) mem.set(`v${g}.${r}`, +Q.get("v"));
     if (Q.has("s")) { const sq = Q.get("s"), i = PAGES_[g].specs.findIndex((x) => x.from === sq); mem.set("s" + g, i >= 0 ? i : +sq || 0); }
     for (const k of ["t", "w"]) if (Q.has(k)) mem.set(k, Q.get(k));
+    // 别的界面（嵌块）用哪档：pk=选去哪:1.3,框下面:2.3 —— 交互稿里嵌着的子界面默认是各自第 0 档，量实装规格时要换成用户选的
+    for (const it of (Q.get("pk") ?? "").split(",").filter(Boolean)) {
+      const [name, rv] = it.split(":"), gi = PAGES_.findIndex((p) => p.name === name), [rr, vv] = (rv ?? "").split(".").map(Number);
+      if (gi < 0 || !rr || Number.isNaN(vv)) throw new Error(`pk=${it}：认不出（写成 界面名:轮.档）`);
+      mem.set("r" + gi, rr - 1); mem.set(`v${gi}.${rr - 1}`, vv);
+    }
   }
   /* agent 开了新一轮：上回没见过的轮就直接落到最新那轮（用户不必自己去翻轮次按钮才看到改动） */
   PAGES_.forEach((p, g) => {
@@ -215,7 +228,7 @@ function labStart(cfg) {
      存 sessionStorage：agent 改完页面自动刷新，记录与撤回照样接得上 */
   const history = JSON.parse(sessionStorage.getItem(KEY + "h") ?? "[]").map((h) => ({ ...h, t: new Date(h.t), ts: 0 }));
   let noting = load("nt", false);   // 标注开着：点哪个组件就在哪儿打点
-  let notes = load("n", []);        // 标注 [{ id, no, k: "g.r.i", s, part, idx, tag, name, css, text, html, fx, fy, x, y, note, state: open|sent, batch }]
+  let notes = load("n", []);        // 标注 [{ id, no, k: "g.r.i", s, via?, a: anchor.js 的描述, name, text, html, fx, fy, x, y, note, state: open|sent, batch, scr?, rt?, dd? }]
   let draft = null, editing = null; // 正在写的那条（draft = 还没存的新标注）
   let said = null, reloadPending = false;
   let st = null;   // 服务报的这一页：q 排着的批号 · w 交给 agent 还没回话的批号 · ag 有没有 agent 挂着等
@@ -478,7 +491,6 @@ function labStart(cfg) {
     if (el === face || !face.contains(el) || (el.parentElement === face && !el.dataset.part)) return null;   // 样本外框不算零件
     return el;
   }
-  const walk = (face, path) => { let n = face; for (const i of path.split(".")) n = n?.children[i]; return n ?? null; };
   const pathOf = (el, face) => { const p = []; for (let n = el; n !== face; n = n.parentElement) p.unshift([...n.parentElement.children].indexOf(n)); return p.join("."); };
   const tagIds = (face) => { for (const el of face.querySelectorAll("*")) el.dataset.labId = pathOf(el, face); };
   const labIdOf = (el, face) => el.dataset.labId ?? pathOf(el, face);
@@ -642,16 +654,21 @@ function labStart(cfg) {
     grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up); grip.addEventListener("pointercancel", up); grip.addEventListener("lostpointercapture", up);
   }
 
-  /* ---- 标注：点绑在组件上——记的是哪个组件（具名 / 路径 + 标签）和点在它里面的比例位置，不是格内坐标 ----
-     组件动（抽屉滑出、页签切换、拼装挪位）点就跟着动，组件看不见点就藏；认组件同拼装（pick），点到外框 / 空白就认外框 / 整格。
-     只有组件找不到了（agent 改了结构）才落回记下的格内坐标 */
-  const pickNote = (t, face, group) => pick(t, face, group) ?? (face.contains(t) ? [...face.children].find((c) => c.contains(t)) ?? face : null);
-  const cssPath = (el, face) => { const p = []; for (let n = el; n !== face; n = n.parentElement) p.unshift(n.tagName.toLowerCase() + (n.classList[0] ? "." + n.classList[0] : "")); return p.join(" > ") || ".root"; };
-  function noteEl(face, n) {
-    const byPart = () => (n.part ? face.querySelector(`[data-part="${n.part}"]`) : null);
-    if (!n.idx) return n.part ? byPart() : face;
-    const el = face.querySelector(`[data-lab-id="${n.idx}"]`) ?? walk(face, n.idx);
-    return el && el.tagName === n.tag && (!n.part || el.dataset.part === n.part) ? el : byPart();
+  /* ---- 标注：点绑在组件上——记的是 anchor.js 的描述（所在边界 + 边界内路径 + 认人的几样）和点在它里面的比例位置，不是格内坐标 ----
+     组件动（抽屉滑出、页签切换、拼装挪位）点就跟着动；所在边界没开（抽屉收着、菜单关着）点就藏；
+     认不出（agent 删了它或改得认不准）标失位，点落回记下的格内坐标，不按序号硬找 */
+  const anchorOf = (n) => n.a ?? { b: [], path: n.idx, tag: n.tag, part: n.part ?? "", text: n.text ?? "", nt: 1, css: n.css };   // 旧标注只记了序号路径
+  /* 解析结果按格缓存：动画逐帧量点时不重解；格里 DOM 一变（重画、换档、开合）就作废，读之前先收掉还没送达的变动 */
+  function locate(face, n) {
+    if (!face.anchors) {
+      const mo = new MutationObserver(() => face.anchors.m.clear());
+      mo.observe(face, { subtree: true, childList: true, attributes: true, characterData: true });
+      face.anchors = { mo, m: new Map() };
+    }
+    const { mo, m } = face.anchors;
+    if (mo.takeRecords().length) m.clear();
+    if (!m.has(n.id)) m.set(n.id, A.resolve(face, anchorOf(n)));
+    return m.get(n.id);
   }
   /* 这条标注摆在这一格吗：本格的；或嵌在本格里、本格此刻正嵌着那一档的 */
   const atHost = (x, h) => x.s === Number(h.dataset.sp) && ((x.k === h.dataset.vk && !x.via) || (x.via === h.dataset.vk && !!h.shadowRoot.querySelector(`[data-lab-use="${x.k}"]`)));
@@ -663,10 +680,10 @@ function labStart(cfg) {
       let b = have.get(n.id);
       have.delete(n.id);
       if (!b) { b = document.createElement("button"); b.dataset.note = n.id; layer.append(b); }
-      const el = noteEl(face, n), r = el?.getBoundingClientRect();
-      b.className = `lab-pin ${n.state}${editing?.id === n.id ? " on" : ""}${el ? "" : " lost"}`;
-      b.textContent = n.no; b.title = el ? n.note : `组件已变（agent 改过结构），点落在原坐标：${n.note}`;
-      b.hidden = !!el && el !== face && (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || scrolledOut(el, r, face));
+      const { at, el } = locate(face, n), r = el?.getBoundingClientRect();
+      b.className = `lab-pin ${n.state}${editing?.id === n.id ? " on" : ""}${at === "lost" ? " lost" : ""}`;
+      b.textContent = n.no; b.title = at === "lost" ? `失位：认不出原来那个组件了（agent 改过结构），点落在原坐标：${n.note}` : n.note;
+      b.hidden = at === "away" || (!!el && el !== face && (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || scrolledOut(el, r, face)));
       b.style.left = (el ? (r.left - hr.left + n.fx * r.width) / zoom : n.x) + "px";
       b.style.top = (el ? (r.top - hr.top + n.fy * r.height) / zoom : n.y) + "px";
     }
@@ -689,7 +706,7 @@ function labStart(cfg) {
       const root = h.shadowRoot, layer = root.querySelector(".lab-pins");
       let rg = layer.querySelector(".lab-ring");
       const n = id && notes.find((x) => x.id === id && atHost(x, h));
-      const el = n && noteEl(root.querySelector(".root"), n);
+      const el = n && locate(root.querySelector(".root"), n).el;
       if (!el) { if (rg) rg.hidden = true; continue; }
       if (!rg) { rg = document.createElement("div"); rg.className = "lab-ring"; layer.prepend(rg); }
       const r = el.getBoundingClientRect(), hr = h.getBoundingClientRect();
@@ -717,11 +734,11 @@ function labStart(cfg) {
     const inner = uk && uk !== k;
     draft = {
       id: Date.now().toString(36), no: Math.max(0, ...notes.map((n) => n.no)) + 1, k: inner ? uk : k, s: sOf(root), ...(inner ? { via: k } : {}),
-      part: el.dataset.part ?? "", idx: el === face ? "" : labIdOf(el, face), tag: el.tagName, name: el === face ? "整格" : nameOf(el), css: inner ? cssPath(el, u.parentElement) : cssPath(el, face),
-      text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 80), html: el.outerHTML.replace(/ data-lab-id="[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 320),
+      a: A.describe(el, face), name: el === face ? "整格" : nameOf(el),
+      text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 80), html: el.outerHTML.replace(/ data-lab-[a-z-]+="[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 320),
       fx: r.width ? (e.clientX - r.left) / r.width : 0, fy: r.height ? (e.clientY - r.top) / r.height : 0,
       x: (e.clientX - hr.left) / zoom, y: (e.clientY - hr.top) / zoom, note: "", state: "open",
-      ...(root.flow ? { scr: root.flow.cur(), rt: root.flow.route() } : {}),   // 交互稿：记下是哪个画面、怎么走到的
+      ...(root.flow ? { scr: root.flow.cur(), rt: root.flow.route(), dd: root.flow.diff() } : {}),   // 交互稿：哪个画面、怎么走到的、数据和起点比变了什么
     };
     showHud(root, null);
     openComposer(draft);
@@ -840,8 +857,17 @@ function labStart(cfg) {
         : "没写标注 = 定了：按「选档」实装进项目代码（选第 0 档的界面保持现状），参数 / 布局有改动的照着带上",
       在看: { 界面: PG().name, 轮: `R${rnd() + 1} ${R().name}`, 档: vname(pg, rnd(), selI()), 样本: S().from },
       选档: picked(),
-      标注: notes.filter((n) => n.state === "open").map((n) => { const [g, r, i] = at3(n.k), [hg, hr, hi] = n.via ? at3(n.via) : [g, r, i]; return { 号: n.no, 界面: PAGES_[g].name, 档: `R${r + 1} · ${vname(g, r, i)}`, ...(n.via ? { 嵌在: `${PAGES_[hg].name} R${hr + 1} · ${vname(hg, hr, hi)}` } : {}), 样本: PAGES_[hg].specs[n.s].from, 画面: n.scr, 组件: n.name, 具名: n.part || undefined, 路径: n.css, 原文: n.text, html: n.html, 要改: n.note, ...refsOf(n.imgs ?? []) }; }),
+      标注: notes.filter((n) => n.state === "open").map((n) => { const [g, r, i] = at3(n.k), [hg, hr, hi] = n.via ? at3(n.via) : [g, r, i]; return { 号: n.no, 界面: PAGES_[g].name, 档: `R${r + 1} · ${vname(g, r, i)}`, ...(n.via ? { 嵌在: `${PAGES_[hg].name} R${hr + 1} · ${vname(hg, hr, hi)}` } : {}), 样本: PAGES_[hg].specs[n.s].from, ...noteWhere(n), 原文: n.text, html: n.html, 要改: n.note, ...refsOf(n.imgs ?? []) }; }),
       参数: params, 布局: layout,
+    };
+  }
+  /* 标注指的是谁、在哪：画面 · 怎么走到的 · 数据变了什么 · 所在边界（画面 / 抽屉 / 菜单 / 嵌块）· 组件与它所在的按钮或具名组 · 边界内的路径 */
+  function noteWhere(n) {
+    const a = anchorOf(n), rt = n.rt, dd = n.dd && Object.keys(n.dd).length ? n.dd : undefined;
+    return {
+      画面: n.scr, 路线: rt ? [...rt.stack.map((r) => r.name), ...rt.sheets.map((r) => "抽屉 " + r.name)].join(" → ") : undefined, 数据: dd, 快照: rt ? hashS(JSON.stringify(rt)) : undefined,
+      在: a.b.map((x) => x.id).join(" › ") || undefined, 组件: n.name + (a.in ? `（在 ${a.in}里）` : ""), 具名: a.part || undefined,
+      路径: a.css ?? ([a.anc, a.tag && a.tag.toLowerCase() + (a.cls ? "." + a.cls.split(" ")[0] : "")].filter(Boolean).join(" > ") || "（整块）"),
     };
   }
   /* 参考交给 agent：图（视频给封面）用 Read 看；视频原件与原链接另列 */
@@ -849,11 +875,16 @@ function labStart(cfg) {
     const pic = xs.map((x) => (x.kind === "video" ? x.poster?.path : x.path)).filter(Boolean), vid = xs.filter((x) => x.kind === "video").map((x) => x.path), src = xs.map((x) => x.src).filter(Boolean);
     return { 图: pic.length ? pic : undefined, 视频: vid.length ? vid : undefined, 链接: src.length ? src : undefined };
   };
-  const worth = () => notes.some((n) => n.state === "open") || stateKey() !== load("sent2", "");   // sent2 = 真发出去过的样子（旧的 sent 是打开时预存的，作废）
+  /* 值不值得发：有没发的标注就发；没有时分两种比——还有发出去没回话的（补充）跟上一批比，
+     都没有（实装）只跟上一次「实装」比。从前一律跟上一批比：上一批是带标注的「按标注改」、之后选档没动，
+     「实装」就被当成「跟上次发的一样」一直灰着（2026-12-01 甲方点名） */
+  const worth = () => notes.some((n) => n.state === "open") || stateKey() !== load(notes.some((n) => n.state === "sent") ? "sent2" : "impl", "");   // sent2 = 真发出去过的样子（旧的 sent 是打开时预存的，作废）
   async function sendAll() {
     if (editing) closeComposer(true);
     if (!worth()) return flash($("fab"), true, `${ic("check", 16)}跟上次发的一样`);
     const b = payload(), fab = $("fab");
+    const snaps = Object.fromEntries(notes.filter((n) => n.state === "open" && n.rt).map((n) => [hashS(JSON.stringify(n.rt)), n.rt]));
+    if (Object.keys(snaps).length) await fetch("/__lab/snap", { method: "POST", body: JSON.stringify(snaps) });
     const r = await fetch("/__lab/send", { method: "POST", body: JSON.stringify(b) });
     if (!r.ok) { flash(fab, false, `${ic("close", 16)}没发出去`); throw new Error(`发给 agent 失败：${r.status} ${await r.text()}`); }
     const { batch, boot } = await r.json();
@@ -863,6 +894,7 @@ function labStart(cfg) {
     PAGES_.forEach((p, g) => p.rounds[rnd(g)].list.forEach((_, i) => { const k = vk(g, rnd(g), i), L = Lof(k); if (Lsize(L)) Ls.L[k] = JSON.stringify(L); }));
     save("Ls", Ls);
     save("n", notes); save("sent2", stateKey());
+    if (!b.标注.length && !notes.some((n) => n.state === "sent")) save("impl", stateKey());
     if (said) save("sv", said.at);   // 发了新的，上一句回话收起
     note({ kind: "send", label: b.标注.length ? `发给 agent · ${b.标注.length} 条标注` : "定了：按选档实装" });
     placePins(); paintOut();
@@ -945,7 +977,7 @@ function labStart(cfg) {
   function openMenu(root, btn) {
     const face = root.querySelector(".root");
     const m = document.createElement("div");
-    m.className = "menu";
+    m.className = "menu"; m.dataset.labB = "菜单";
     m.innerHTML = (roundOfK(root.host.dataset.vk).menu?.(specOfRoot(root), btn) ?? []).map((x) => `<button data-act="${x.label}" class="${x.danger ? "danger" : ""}">${x.label}</button>`).join("");
     face.appendChild(m);
     const z = zoom, fr = face.getBoundingClientRect(), br = btn.getBoundingClientRect();
@@ -972,7 +1004,7 @@ function labStart(cfg) {
       e.preventDefault(); e.stopPropagation();
       if (pin) return openNote(pin.dataset.note);
       if (noteSkip) return (noteSkip = false);
-      const el = pickNote(e.target, face, e.altKey);
+      const el = A.pick(e.target, face, e.altKey);
       if (el) newNote(el, e, root, k);
     }, true);
     root.addEventListener("click", (e) => {
@@ -989,7 +1021,7 @@ function labStart(cfg) {
     });
     root.addEventListener("pointermove", (e) => {
       if ((!flags.build && !noting) || root.host.classList.contains("dragging") || e.target.closest(".lab-hud, .lab-pins")) return;
-      showHud(root, noting ? pickNote(e.target, face, e.altKey) : pick(e.target, face, e.altKey));
+      showHud(root, noting ? A.pick(e.target, face, e.altKey) : pick(e.target, face, e.altKey));
     });
     root.host.addEventListener("pointerleave", () => { if (!root.host.classList.contains("dragging")) showHud(root, null); });
     root.addEventListener("pointerdown", (e) => {
@@ -1138,8 +1170,8 @@ function labStart(cfg) {
   .fl-scr { position: absolute; inset: 0; display: flex; flex-direction: column; overflow-y: auto; background: var(--bg-content); scrollbar-width: none; }
   .fl-sheet { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; justify-content: flex-end; }
   .fl-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .32); }
-  .fl-panel { position: relative; max-height: 88%; overflow-y: auto; border-radius: 18px 18px 0 0; background: var(--bg-content); box-shadow: var(--shadow-lg); scrollbar-width: none; }
-  .fl-toast { position: absolute; top: 14px; left: 50%; z-index: 20; translate: -50% 0; padding: 8px 14px; border-radius: 999px; background: var(--ink); color: var(--bg-content);
+  .fl-panel { position: relative; max-height: 88%; overflow-y: auto; border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--bg-content); box-shadow: var(--shadow-lg); scrollbar-width: none; }
+  .fl-toast { position: absolute; top: 14px; left: 50%; z-index: 20; translate: -50% 0; padding: 8px 14px; border-radius: var(--r-pill); background: var(--ink); color: var(--bg-content);
     font-size: 13px; white-space: nowrap; box-shadow: var(--shadow-md); pointer-events: none; }
   `;
   /* 重画：新旧两棵按位置比对，只改变了的属性 / 文字，节点能留就留（data-key 不同才换） */
@@ -1163,17 +1195,22 @@ function labStart(cfg) {
     const F = varOf(k).flow, i = at3(k)[2], key = `${k}|${sOf(root)}`, sk = KEY + "fl|" + key, face = root.querySelector(".root");
     const need = (tab, name, what) => { if (!tab?.[name]) throw new Error(`交互稿：没有${what}「${name}」（有：${Object.keys(tab ?? {}).join("、") || "无"}）`); };
     need(F.screens, F.start, "起始画面");
-    let st = flows.get(key) ?? JSON.parse(sessionStorage.getItem(sk) ?? "null");
-    if (!st || !st.stack.every((r) => F.screens[r.name])) st = { stack: [{ name: F.start }], sheets: [], s: structuredClone(F.state(spec)) };
+    /* 截图模式不接上回走到哪：每次打开都从起点（replica 的 spec.sh 每个交互重开页面、要从同一个起点量） */
+    /* 存下的数据按「state 函数 + 起始场景」认版本：agent 改了数据形状，旧的那份接上来新代码一读就抛、整个舞台空白（2026-12-01 profile 页踩过），对不上就从起点重来 */
+    const ver = hashS(String(F.state) + JSON.stringify(spec));
+    let st = flows.get(key) ?? (SHOT ? null : JSON.parse(sessionStorage.getItem(sk) ?? "null"));
+    const fresh = !st || st.ver !== ver || !st.stack.every((r) => F.screens[r.name]);
+    if (fresh) st = { ver, stack: [{ name: F.start }], sheets: [], s: structuredClone(F.state(spec)) };
+    if (fresh && SHOT_RT?.stack.every((r) => F.screens[r.name])) Object.assign(st, structuredClone({ stack: SHOT_RT.stack, sheets: SHOT_RT.sheets, ...(SHOT_RT.ver === ver && { s: SHOT_RT.s }) }));
     st.sheets = st.sheets.filter((r) => F.sheets?.[r.name]);
     flows.set(key, st);
-    const T = msOf(face, "--t-slow") || 320, E = "cubic-bezier(.2, .8, .2, 1)";
+    const T = msOf(face, "--t-sheet"), E = getComputedStyle(face).getPropertyValue("--ease-drawer").trim();   // 角色缺了 Token.css 在 lab-fallback 层补
     const play = (el, kf) => { const an = el.animate(kf, { duration: T, easing: E, fill: "forwards" }); return an.finished.then(() => an); };
     const box = document.createElement("div");
     box.className = "fl"; face.append(box);
     const into = (el, fn, arg) => { const t = document.createElement("div"); t.innerHTML = fn(st.s, nav, arg); morphKids(el, t); };
-    const scrEl = (r) => { const el = document.createElement("div"); el.className = "fl-scr"; into(el, F.screens[r.name], r.arg); box.append(el); return el; };
-    const sheetEl = (r) => { const el = document.createElement("div"); el.className = "fl-sheet"; el.innerHTML = `<div class="fl-scrim" data-close></div><div class="fl-panel"></div>`; into(el.lastChild, F.sheets[r.name], r.arg); box.append(el); return el; };
+    const scrEl = (r) => { const el = document.createElement("div"); el.className = "fl-scr"; el.dataset.labB = "画面:" + r.name; into(el, F.screens[r.name], r.arg); box.append(el); return el; };
+    const sheetEl = (r) => { const el = document.createElement("div"); el.className = "fl-sheet"; el.innerHTML = `<div class="fl-scrim" data-close></div><div class="fl-panel" data-lab-b="抽屉:${r.name}"></div>`; into(el.lastChild, F.sheets[r.name], r.arg); box.append(el); return el; };
     const hide = (el) => { el.inert = true; el.style.visibility = "hidden"; };
     let els = [], sheets = [];
     function build() {
@@ -1184,7 +1221,7 @@ function labStart(cfg) {
       [...els, ...sheets].slice(0, -1).forEach((el) => (el.inert = true));
       usedNow[at3(k)[0]] = root.usesG;
     }
-    const keep = () => sessionStorage.setItem(sk, JSON.stringify(st));
+    const keep = () => SHOT || sessionStorage.setItem(sk, JSON.stringify(st));
     function redraw() {
       root.usesG = new Set();
       const r = st.stack.at(-1);
@@ -1259,7 +1296,14 @@ function labStart(cfg) {
       },
       log,
     };
-    build(); tagIds(face); keep();
+    /* 接回来的存档画不出来 = 存档旧了，丢掉从起点再画；从起点也画不出来才是页面的 bug，照常抛 */
+    try { build(); } catch (e) {
+      if (fresh) throw e;
+      console.warn("交互稿：接上回的存档画不出来，从起点重来", e);
+      Object.assign(st, { ver, stack: [{ name: F.start }], sheets: [], s: structuredClone(F.state(spec)) });
+      build();
+    }
+    tagIds(face); keep();
     box.addEventListener("click", (e) => {
       if (!flags.live || noting) return;
       const t = e.target.closest("[data-go],[data-back],[data-tab],[data-sheet],[data-close],[data-act],[data-toggle]");
@@ -1278,8 +1322,9 @@ function labStart(cfg) {
     box.addEventListener("input", (e) => { const b = e.target.closest("[data-bind]"); if (!b) return; st.s[b.dataset.bind] = b.type === "checkbox" ? b.checked : b.value; redraw(); });
     root.flow = {
       cur: () => (st.sheets.length ? "抽屉 " + st.sheets.at(-1).name : st.stack.at(-1).name),
-      route: () => structuredClone({ stack: st.stack, sheets: st.sheets }),
-      restore(rt) { Object.assign(st, structuredClone(rt)); build(); redraw(); },
+      route: () => structuredClone({ stack: st.stack, sheets: st.sheets, s: st.s, ver: st.ver }),
+      restore(rt) { const { s, ver: v, ...r } = structuredClone(rt); Object.assign(st, r); if (v === st.ver) st.s = s; build(); redraw(); },   // 数据形状变了（ver 不同）就只走回那一步
+      diff() { const s0 = F.state(spec); return Object.fromEntries(Object.entries(st.s).filter(([key, v]) => JSON.stringify(v) !== JSON.stringify(s0[key]))); },
     };
   }
   /* 关联界面（2026-11-25 甲方要）：同一屏拆成几个界面分开比（顶栏 / 正文 / 底栏）时，档的 render 只画自己那一块，

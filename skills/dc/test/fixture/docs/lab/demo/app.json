@@ -1,0 +1,2 @@
+{ "name": "演示", "start": "首页", "device": { "w": 390, "h": 720 }, "themes": ["dark", "light"], "tokens": "tokens.css", "target": "flutter",
+  "twins": { "sheet": "SlideUp", "scrim": "Scrim", "press": "Press" } }

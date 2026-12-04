@@ -1,0 +1,1 @@
+{"name": "首页", "specs": [{"from": "默认"}], "src": "lib/home/home_page.dart", "params": [{"key": "pad", "label": "边距", "min": 8, "max": 32, "step": 4, "def": 16, "unit": "px"}]}
