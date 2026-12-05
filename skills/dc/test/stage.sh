@@ -164,13 +164,14 @@ await page.keyboard.press("f");
 await tap(".dc-scr h1"); await page.keyboard.type("标题再大一点"); await page.keyboard.press("Enter");
 await page.keyboard.press("f");
 // 没发的钉点开接着改：框里是原话、描边压在框底下；✕ 删掉
+const compText = () => page.evaluate(() => [...document.querySelectorAll("body > *")].map((h) => h.shadowRoot?.querySelector(".comp textarea")).find(Boolean).value);
 const notesNow = () => page.evaluate(() => JSON.parse(localStorage.getItem("dc:/docs/lab/demo/:notes")));
 async function tapPin(no) {
   const p = await page.evaluate((no) => { const r = [...document.querySelectorAll(".lab-pin")].find((x) => x.textContent === String(no)).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, no);
   await page.mouse.click(p[0], p[1], { label: "tap pin " + no }); await settle();
 }
 await tapPin(1);
-say("重开原话", await page.evaluate(() => [...document.querySelectorAll("body > *")].map((h) => h.shadowRoot?.querySelector(".comp textarea")).find(Boolean).value));
+say("重开原话", await compText());
 say("描边在框下", await page.evaluate(() => { const ch = [...document.querySelectorAll("body > *")].find((h) => h.shadowRoot?.querySelector(".comp")), ring = [...document.querySelectorAll("body > div")].find((d) => d.style.zIndex && d.style.borderRadius === "4px"); return +getComputedStyle(ring).zIndex < +getComputedStyle(ch).zIndex && ring.style.display === "block"; }));
 await page.keyboard.type("，加粗"); await page.keyboard.press("Enter"); await settle();
 say("改后", (await notesNow()).map((n) => n.话).join("|"));
@@ -191,7 +192,7 @@ await tap("[data-back]");
 say("发出", JSON.parse(await page.evaluate(() => localStorage.getItem("dc:/docs/lab/demo/:notes"))).map((n) => n.节点 + ":" + n.batch).join(","));
 // 发过的钉也点开改（不弹原生确认框）：改了话就退回没发
 await tapPin(1);
-say("发过重开", await page.evaluate(() => [...document.querySelectorAll("body > *")].map((h) => h.shadowRoot?.querySelector(".comp textarea")).find(Boolean).value));
+say("发过重开", await compText());
 await page.keyboard.type("，再大"); await page.keyboard.press("Enter"); await settle();
 say("发过改后", (await notesNow()).filter((n) => n.no === 1).map((n) => n.state + ":" + n.话).join());
 JS
