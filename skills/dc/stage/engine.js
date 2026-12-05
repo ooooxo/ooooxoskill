@@ -351,8 +351,9 @@ function noteWire(face) {
     after();
   }, true);
 }
+const DEL = Symbol("删");
 const pinLayer = document.createElement("div");
-pinLayer.style.cssText = "position:absolute;left:0;top:0;pointer-events:none;z-index:50";
+pinLayer.style.cssText = "position:absolute;left:0;top:0;pointer-events:none;z-index:39";   // 钉子、描边都压在台子外壳（z 40）底下，不然会画到写标注的框上
 /* 钉子照旧台子的样子：小水滴尖朝点过的地方，发过的灰、淡；元素此刻看不见（收起、切走、滚出去）就藏 */
 const scrolledOut = (el, root, r) => { for (let x = el.parentElement; x && x !== root; x = x.parentElement) { if (!/(auto|scroll|hidden|clip)/.test(getComputedStyle(x).overflow)) continue; const s = x.getBoundingClientRect(); if (r.bottom < s.top || r.top > s.bottom || r.right < s.left || r.left > s.right) return true; } return false; };
 function placePins() {
@@ -371,7 +372,15 @@ function placePins() {
       b.style.cssText = `position:absolute;left:${x + scrollX}px;top:${y + scrollY}px;min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;border:0;border-radius:10px 10px 10px 2px;translate:0 -100%;transform-origin:0 100%;
         display:grid;place-items:center;pointer-events:auto;cursor:pointer;font:650 10.5px/1 ui-monospace,Menlo,monospace;transition:scale 120ms ease-out;
         ${lost ? "background:rgb(0 0 0 / .45);color:#c8ccd2;box-shadow:inset 0 0 0 1.5px #8e949e" : `color:#fff;background:${sent ? "#8e949e" : "#5a6cff"};opacity:${sent ? 0.6 : 1};box-shadow:0 1px 4px rgb(0 0 0 / .3)`}`;
-      b.onclick = () => { if (confirm(`删掉标注 ${n.no}？`)) { notes = notes.filter((x) => x !== n); store.set("notes", notes); placePins(); } };
+      b.onclick = async () => {   // 点开接着改、✕ 删；发过的改了话就退回没发，下次发送重发
+        ring(el);
+        const text = await chrome.compose({ x, y, no: n.no, name: n.name, text: n.话 });
+        ring(null);
+        if (text === DEL) notes = notes.filter((x) => x !== n);
+        else if (text && text !== n.话) { n.话 = text; n.state = "open"; delete n.batch; }
+        else return;
+        store.set("notes", notes); after();
+      };
       b.onpointerenter = () => { b.style.scale = 1.15; ring(el); };
       b.onpointerleave = () => { b.style.scale = 1; ring(null); };
       pinLayer.append(b);
@@ -379,7 +388,7 @@ function placePins() {
   }
 }
 const ringEl = document.createElement("div");
-ringEl.style.cssText = "position:absolute;pointer-events:none;z-index:49;border-radius:4px;box-shadow:0 0 0 1.5px #5a6cff, 0 0 0 4px rgb(90 108 255 / .25);display:none";
+ringEl.style.cssText = "position:absolute;pointer-events:none;z-index:38;border-radius:4px;box-shadow:0 0 0 1.5px #5a6cff, 0 0 0 4px rgb(90 108 255 / .25);display:none";
 function ring(el) {
   if (!el) return void (ringEl.style.display = "none");
   const r = el.getBoundingClientRect();
@@ -674,6 +683,7 @@ function makeChrome(ctx) {
     .tpin { position: fixed; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px 10px 10px 2px; translate: 0 -100%; transform-origin: 0 100%; display: grid; place-items: center; font: 650 10.5px/1 ui-monospace, Menlo, monospace; background: var(--lab-pin); color: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
     .comp { position: fixed; width: 320px; padding: 10px; display: flex; flex-direction: column; gap: 8px; transform-origin: 0 0; }
     .ch { display: flex; align-items: center; gap: 8px; min-height: 24px; } .ch .badge { background: var(--lab-pin); color: #fff; } .ch span { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 650; color: var(--lab-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ch button { width: 24px; height: 24px; border-radius: 7px; color: var(--lab-ink-3); } .ch button:hover { background: var(--lab-hover-2); color: var(--lab-ink); }
     .comp textarea { all: unset; box-sizing: border-box; width: 100%; min-height: 62px; max-height: 180px; overflow-y: auto; padding: 9px 11px; border-radius: 10px; background: var(--lab-hover); font: inherit; font-size: 13.5px; line-height: 1.55; color: var(--lab-ink); white-space: pre-wrap; field-sizing: content; }
     .comp textarea::placeholder { color: var(--lab-ink-4); } .comp p { margin: 0; font-size: 11.5px; color: var(--lab-ink-4); }
   </style>
@@ -826,6 +836,7 @@ function makeChrome(ctx) {
     else if (e.key === "Escape") finish(null);
   });
   cin.addEventListener("blur", () => finish(cin.value.trim() || null));   // 点到别处：写了就存
+  comp.addEventListener("pointerdown", (e) => { if (e.target.closest("[data-del]")) { e.preventDefault(); finish(DEL); } });   // pointerdown 抢在 textarea 失焦存档之前
   return {
     update, help: () => show(help, help.hidden),
     get insets() { return { top: TOP + GAP * 2, right: ctx.sel && ctx.paramsOf(ctx.sel).length ? KNW + GAP * 2 : GAP, bottom: GAP, left: SIDE + GAP * 2 }; },
@@ -833,12 +844,12 @@ function makeChrome(ctx) {
       const b = $(".bub"); b.textContent = text; show(b, true);
       clearTimeout(b.t); b.t = setTimeout(() => show(b, false), 6000);
     },
-    compose({ x, y, no, name }) {
+    compose({ x, y, no, name, text = "" }) {   // text 有 = 改一条没发的：带删除钮，删掉回 DEL
       Object.assign(tpin.style, { left: x + "px", top: y + "px" }); tpin.textContent = no; show(tpin, true);
-      $(".ch").innerHTML = `<b class="badge">${no}</b><span>${esc(name || "这一块")}</span>`;
+      $(".ch").innerHTML = `<b class="badge">${no}</b><span>${esc(name || "这一块")}</span>` + (text ? `<button type="button" data-del title="删掉这条">${ic("x", 14)}</button>` : "");
       const left = x + 30 + 320 > innerWidth - GAP ? x - 12 - 320 : x + 30;   // 放在钉子右边，放不下就放左边
       Object.assign(comp.style, { left: Math.max(GAP, left) + "px", top: Math.min(Math.max(GAP, y - 26), innerHeight - 170) + "px", transformOrigin: left < x ? "100% 0" : "0 0" });
-      cin.value = ""; show(comp, true); cin.focus();
+      cin.value = text; show(comp, true); cin.focus(); cin.setSelectionRange(text.length, text.length);
       return new Promise((ok) => (done = ok));
     },
   };

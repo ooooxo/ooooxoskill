@@ -163,6 +163,24 @@ await page.keyboard.press("Escape"); await settle();
 await page.keyboard.press("f");
 await tap(".dc-scr h1"); await page.keyboard.type("标题再大一点"); await page.keyboard.press("Enter");
 await page.keyboard.press("f");
+// 没发的钉点开接着改：框里是原话、描边压在框底下；✕ 删掉
+const notesNow = () => page.evaluate(() => JSON.parse(localStorage.getItem("dc:/docs/lab/demo/:notes")));
+async function tapPin(no) {
+  const p = await page.evaluate((no) => { const r = [...document.querySelectorAll(".lab-pin")].find((x) => x.textContent === String(no)).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, no);
+  await page.mouse.click(p[0], p[1], { label: "tap pin " + no }); await settle();
+}
+await tapPin(1);
+say("重开原话", await page.evaluate(() => [...document.querySelectorAll("body > *")].map((h) => h.shadowRoot?.querySelector(".comp textarea")).find(Boolean).value));
+say("描边在框下", await page.evaluate(() => { const ch = [...document.querySelectorAll("body > *")].find((h) => h.shadowRoot?.querySelector(".comp")), ring = [...document.querySelectorAll("body > div")].find((d) => d.style.zIndex && d.style.borderRadius === "4px"); return +getComputedStyle(ring).zIndex < +getComputedStyle(ch).zIndex && ring.style.display === "block"; }));
+await page.keyboard.type("，加粗"); await page.keyboard.press("Enter"); await settle();
+say("改后", (await notesNow()).map((n) => n.话).join("|"));
+await page.keyboard.press("f");
+await tap(".dc-scr .cnt"); await page.keyboard.type("临时一条"); await page.keyboard.press("Enter");
+await page.keyboard.press("f");
+await tapPin(2);
+const del = await page.evaluate(() => { const r = [...document.querySelectorAll("body > *")].map((h) => h.shadowRoot?.querySelector(".comp [data-del]")).find(Boolean).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+await page.mouse.click(del[0], del[1], { label: "delete note 2" }); await settle();
+say("删后", (await notesNow()).map((n) => n.no).join(","));
 await tap('[data-go="详情"]');
 await page.keyboard.press("f");
 await tap(".dc-scr:last-child h1"); await page.keyboard.type("详情标题换个说法"); await page.keyboard.press("Enter");
@@ -171,10 +189,21 @@ await page.keyboard.press("ControlOrMeta+Enter");
 await page.waitForFunction(() => JSON.parse(localStorage.getItem("dc:/docs/lab/demo/:notes") ?? "[]").every((n) => n.state === "sent"), undefined, { timeout: 5000 });
 await tap("[data-back]");
 say("发出", JSON.parse(await page.evaluate(() => localStorage.getItem("dc:/docs/lab/demo/:notes"))).map((n) => n.节点 + ":" + n.batch).join(","));
+// 发过的钉也点开改（不弹原生确认框）：改了话就退回没发
+await tapPin(1);
+say("发过重开", await page.evaluate(() => [...document.querySelectorAll("body > *")].map((h) => h.shadowRoot?.querySelector(".comp textarea")).find(Boolean).value));
+await page.keyboard.type("，再大"); await page.keyboard.press("Enter"); await settle();
+say("发过改后", (await notesNow()).filter((n) => n.no === 1).map((n) => n.state + ":" + n.话).join());
 JS
 )
 val() { grep "^@$1=" <<<"$OUT" | head -1 | cut -d= -f2-; }
+[ "$(val 重开原话)" = '"标题再大一点"' ] && ok "点没发的钉：框里是原话，接着改" || no "重开原话：$(val 重开原话)"
+[ "$(val 描边在框下)" = true ] && ok "描边压在写标注的框底下" || no "描边在框下：$(val 描边在框下)"
+[ "$(val 改后)" = '"标题再大一点，加粗"' ] && ok "改完 Enter 存回原条" || no "改后：$(val 改后)"
+[ "$(val 删后)" = '"1"' ] && ok "框里 ✕ 删掉这条" || no "删后：$(val 删后)"
 echo "  发出：$(val 发出)"
+[ "$(val 发过重开)" = '"标题再大一点，加粗"' ] && ok "点发过的钉：同一个框打开，不弹原生确认" || no "发过重开：$(val 发过重开)"
+[ "$(val 发过改后)" = '"open:标题再大一点，加粗，再大"' ] && ok "发过的改了话退回没发" || no "发过改后：$(val 发过改后)"
 WA=$("$DC" wait "$FX" demo --session A --max 10) || true
 WB=$("$DC" wait "$FX" demo --session B --max 10) || true
 grep -q '"节点": "首页"' <<<"$WA" && ! grep -q '"节点": "详情"' <<<"$WA" && ok "会话 A 只收到首页的标注" || no "A 收到：$WA"
