@@ -61,12 +61,12 @@ export const roundOf = (n: string) => S.rv[n] ?? Math.max(...roundsOf(n));   // 
 export const roundFiles = (n: string, r: number) => filesOf(n).filter((f) => vinfo(f).r === r).sort((a, b) => vinfo(a).i - vinfo(b).i);
 export const claimOf = (n: string) => S.B.claims.find((c) => c.node === n)?.session;
 
-/* 「这次」：新档 · 改过的档 · 有人在改 · 标注等回 · 没发的标注 · 这一趟里改过 */
+/* 「这次」：新档 · 改过的档 · 有人在改 · 标注等回 · 没发的标注 · 这一趟里改过（只一档的不算：没得比、行上也没徽标，挂着碍事） */
 export function whyOf(n: string) {
   const u = unseen(n), mine = S.notes.filter((x) => x.节点 === n);
   return { 新: u.filter((f) => !(fkey(n, f) in S.seen)), 改: u.filter((f) => fkey(n, f) in S.seen), 在改: claimOf(n), 等回: mine.filter((x) => x.state === "sent").length, 没发: mine.filter((x) => x.state === "open").length };
 }
-export function isThis(n: string) { const w = whyOf(n); return !!(w.新.length || w.改.length || w.在改 || w.等回 || w.没发 || S.thisSet.includes(n)); }
+export function isThis(n: string) { const w = whyOf(n); return !!(w.新.length || w.改.length || w.在改 || w.等回 || w.没发 || (S.thisSet.includes(n) && !solo(n))); }
 
 /* 节点之间怎么连（读现选那档 + 它用到的项目组件写死的连线） */
 export function refsOf(n: string) {
