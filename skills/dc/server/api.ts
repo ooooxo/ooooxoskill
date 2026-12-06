@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { loadApp, check, checkAll, missingRoles, type App, type Result } from "./check.ts";
 import { compile, stripTs, hashOf } from "./compile.ts";
-import { vinfo, byV, linksIn, kitsIn } from "../web/core.ts";
+import { vinfo, linksIn, kitsIn } from "../web/core.ts";
 
 const LEASE_MIN = 15;   // 认领多久没有任何调用就过期（会话断了自己放开）
 const POLL_MS = Number(process.env.LAB_POLL_MS ?? 400);   // 有页面开着时多久看一次文件
