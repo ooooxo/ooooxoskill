@@ -1,0 +1,18 @@
+{
+  // 只做类型检查（npm run typecheck），不产出：Node 跑 .ts 靠自带去类型，浏览器拿的是服务去过类型的源码
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["es2024", "dom", "dom.iterable", "esnext.collection"],
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "paths": { "dc": ["./web/dc.ts"] }
+  },
+  "include": ["*.ts", "server/**/*.ts", "web/**/*.ts", "web/**/*.d.ts"]
+}

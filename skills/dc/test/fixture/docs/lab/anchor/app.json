@@ -1,0 +1,1 @@
+{ "name": "锚点", "start": "清单", "device": { "w": 360, "h": 640 }, "themes": ["dark"], "tokens": "../demo/tokens.css", "target": "web" }

@@ -1,0 +1,20 @@
+{
+  "name": "dc",
+  "private": true,
+  "type": "module",
+  "description": "dc 完整稿：服务、引擎、台子（Vue 3 + TypeScript，Node 自带去类型，不打包）",
+  "engines": { "node": ">=23.6" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "npm run typecheck && bash test/anchor.sh && bash test/stage.sh"
+  },
+  "dependencies": {
+    "@vue/compiler-sfc": "3.5.47",
+    "@vue/server-renderer": "3.5.47",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "^5.9"
+  }
+}
