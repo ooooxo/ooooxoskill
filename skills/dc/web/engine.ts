@@ -10,7 +10,7 @@ import { data, bindNav, NODE, type Nav } from "./dc.ts";
 import * as A from "./anchor.ts";
 import { dcLint } from "./lint.ts";
 import { vinfo, scopeCss, nodeSel, nodeStop, kitSel, kitStop, propsFor, LAYER_NAME, type LayerKind } from "./core.ts";
-import { S, act, DEL, type Entry, pickOf, filesOf, entryOf, roundsOf, roundOf, roundFiles, order, refsOf, paramsOf, paramVars, paramChanges, pkey, unseen, markSeen, sitOf, topEntry, labelOf, isNow,
+import { S, act, DEL, type Entry, pickOf, filesOf, entryOf, roundsOf, roundOf, roundFiles, order, refsOf, paramsOf, paramVars, paramChanges, pkey, markSeen, settleNotes, RECENT_MS, sitOf, topEntry, labelOf, isNow,
   insets, where, hashS, compose, flash, takeSkip, type Bundle, type Note, type Route, type Layer } from "./model.ts";
 import { mountChrome } from "./chrome/index.ts";
 
@@ -80,7 +80,7 @@ S.cmp = SHOT ? Q.get("cmp") : Q.get("cmp") ?? store.get("cmp", null);
 if (S.cmp && !S.B.nodes[S.cmp]) S.cmp = null;
 S.notes = store.get<Note[]>("notes", []).map((n) => ({ ...n, imgs: (n.imgs ?? []).filter((x) => !x.pending) }));   // 取图半路关了页：占位丢掉
 S.pv = store.get("pv", {}); S.pvSent = store.get("pvSent", {}); S.kdOff = store.get("kdOff", false);
-S.thisSet = session.get("this") ?? [];
+settleNotes(); S.since = Date.now() - RECENT_MS;
 const firstSeen = store.get<Record<string, string> | null>("seen", null);
 if (firstSeen) S.seen = firstSeen; else Object.keys(S.B.nodes).forEach(markSeen);   // 头一回开：都算看过
 /* 页面关着的时候改的（头一回开 = 全部）：一打开就落在最近改的那个节点、它最新一轮里头一个改过的档（新方案先于现状）。开着时改的由热换选中，重开不再拽走 */
@@ -99,7 +99,7 @@ function lastChange(changed: (n: string) => string[]) {
 if (!SHOT) {
   const keep = (k: string, get: () => unknown, where_ = store) => watch(get, (v) => where_.set(k, v), { deep: true });
   keep("notes", () => S.notes); keep("pv", () => S.pv); keep("pvSent", () => S.pvSent); keep("kdOff", () => S.kdOff); keep("seen", () => S.seen);
-  keep("tp", () => S.themePref); keep("sc", () => S.scen); keep("cmp", () => S.cmp); keep("this", () => S.thisSet, session);
+  keep("tp", () => S.themePref); keep("sc", () => S.scen); keep("cmp", () => S.cmp);
   watch([() => data, () => S.route], () => session.set("live", { data, route: S.route }), { deep: true });
 }
 let lastHot: string | null = null, selTop: string | null = null;
@@ -529,6 +529,7 @@ async function send() {
   if (!r.ok) return flash("没发出去：" + got.error);
   for (const n of open_) Object.assign(n, { state: "sent", batch: got.find((g: { 序: number[] }) => g.序.includes(n.no))?.batch });
   S.pvSent = clone(S.pv);
+  S.since = Date.now() - RECENT_MS;
   if (ship) flash("叫实装了");
 }
 
@@ -542,7 +543,7 @@ async function hot(f: string) {
   if (f === "@tokens" || (f.endsWith(".css") && !f.startsWith("n/"))) (document.getElementById("dc-tokens") as HTMLLinkElement).href = nb.tokens + "?v=" + Date.now();
   const cmpFiles = S.cmp ? Object.keys(S.B.nodes[S.cmp]?.files ?? {}).join() : "";
   const m = f.match(/^n\/([^/]+)\/(r\d+\/.+\.vue)$/), existed = !!(m && S.B.nodes[m[1]]?.files[m[2]]);
-  S.B = nb;
+  S.B = nb; S.since = Date.now() - RECENT_MS;
   told.clear(); hotGen.value++;
   if (S.cmp && !S.B.nodes[S.cmp]) { S.cmp = null; buildLive(); }
   else if (S.cmp && Object.keys(S.B.nodes[S.cmp].files).join() !== cmpFiles) await drawCmp();
@@ -624,11 +625,10 @@ function reveal(n: string) {
 let want = "";   // 人（或热换）最后点名要看的节点
 function select(n: string) { want = n; reveal(n); S.sel = n; if (live) selTop = topNode(); trackSeen(); }
 
-/* 这次：离开一个节点（看过 1.5 秒以上）才算看过；这一趟有过改动的节点留在「这次」 */
+/* 离开一个节点（看过 1.5 秒以上）才算看过：只摘「新 / 改」徽标 */
 let selAt = { n: "", t: 0 };
 function trackSeen() {
   if (SHOT) return;
-  for (const n of Object.keys(S.B.nodes)) if (unseen(n).length && !S.thisSet.includes(n)) S.thisSet.push(n);
   if (selAt.n === S.sel) return;
   if (selAt.n && S.B.nodes[selAt.n] && performance.now() - selAt.t > SEEN_MS) markSeen(selAt.n);
   selAt = { n: S.sel, t: performance.now() };
@@ -775,8 +775,7 @@ if (!SHOT) {
   es.addEventListener("reload", () => location.reload());   // 台子自己（web/）改了
   es.addEventListener("pick", (e) => { const { node, v } = JSON.parse(e.data); if (S.B.nodes[node]?.pick !== v) void ensureFile(node, v).then(() => { S.B.nodes[node].pick = v; resetUi(node); }); });
   es.addEventListener("claims", (e) => { S.B.claims = JSON.parse(e.data); });
-  es.addEventListener("queue", (e) => { S.B.queue = JSON.parse(e.data); });
-  es.addEventListener("done", (e) => { const x = JSON.parse(e.data); S.notes = S.notes.filter((n) => !(n.state === "sent" && x.batches.includes(n.batch))); });   // 答过的标注消失：不回话
+  es.addEventListener("queue", (e) => { S.B.queue = JSON.parse(e.data); settleNotes(); });   // 答过的标注消失：不回话
 }
 await document.fonts.ready;
 await nextTick();

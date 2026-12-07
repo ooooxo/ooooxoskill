@@ -10,7 +10,8 @@ export type Entry = { v: string; cv: string; sv: string; t: number; meta: Meta; 
 export type NodeB = { json: { name?: string; specs?: Spec[]; params?: Param[]; tile?: { w: number; h: number }; src?: string; shipped?: { v: string } }; css: string; pick: string | null; files: Record<string, Entry> };
 export type Spec = { from: string; [k: string]: unknown };
 export type Bundle = { app: { name: string; start: string; device: { w: number; h: number }; themes: string[]; fonts?: string[]; target?: string }; tokens: string; scen: string;
-  kit: Record<string, Entry>; nodes: Record<string, NodeB>; claims: { node: string; session: string }[]; queue: { 在听: string[] }; errs: Record<string, string[]> };
+  kit: Record<string, Entry>; nodes: Record<string, NodeB>; claims: { node: string; session: string }[]; queue: Queue; errs: Record<string, string[]> };
+export type Queue = { 排着: { batch: number }[]; 在改: { session: string; batches: number[] }[]; 在听: string[] };
 export type Layer = { kind: LayerKind; n: string; p: Record<string, unknown>; at?: { x: number; y: number; w: number; h: number } };
 export type Route = { stack: { n: string; p: Record<string, unknown> }[]; layers: Layer[] };
 export type Ref = { kind: "img" | "video"; url: string; path: string; poster?: { url: string; path: string } | null; src?: string; pending?: boolean; label?: string };
@@ -29,7 +30,7 @@ export const S = reactive({
   rv: {} as Record<string, number>,           // 每个节点在看哪一轮
   pv: {} as Record<string, Record<string, number>>, pvSent: {} as Record<string, Record<string, number>>,
   seen: {} as Record<string, string>,         // 节点/档 → 看过时的版本号
-  thisSet: [] as string[],                    // 这一趟（标签页）里有过改动的节点
+  since: 0,                                   // 「这次」从哪一刻算起：开页 / 热换 / 发送时取「此刻 − RECENT_MS」
   here: [] as string[],                       // 此刻屏上的节点（引擎摆钉子时量）
   notes: [] as Note[],
   before: null as null | { n: string; f: string; v: string; css: string },   // 按住 B：这一档换成上一版
@@ -62,13 +63,20 @@ export const roundOf = (n: string) => S.rv[n] ?? Math.max(...roundsOf(n));   // 
 export const roundFiles = (n: string, r: number) => filesOf(n).filter((f) => vinfo(f).r === r).sort((a, b) => vinfo(a).i - vinfo(b).i);
 export const claimOf = (n: string) => S.B.claims.find((c) => c.node === n)?.session;
 
-/* 「这次」：新档 · 改过的档 · 有人在改 · 标注等回 · 没发的标注 · 这一趟里改过。
-   只看不改（点节点、换屏、看过）不让一行进出「这次」：看过只摘「新 / 改」徽标，行留着，左栏不跳 */
+/* 「这次」：新档 · 改过的档 · 有人在改 · 标注等回 · 没发的标注 · 最近一小时改过档。
+   「最近」按文件时间算、不按标签页记：换标签页、服务重起都一样。只看不改（点节点、换屏、看过）不让一行进出：
+   看过只摘「新 / 改」徽标；S.since 只在开页、热换、发送时往前挪，过期的行不会在人看着时跳走 */
+export const RECENT_MS = 60 * 60_000;
 export function whyOf(n: string) {
   const u = unseen(n), mine = S.notes.filter((x) => x.节点 === n);
   return { 新: u.filter((f) => !(fkey(n, f) in S.seen)), 改: u.filter((f) => fkey(n, f) in S.seen), 在改: claimOf(n), 等回: mine.filter((x) => x.state === "sent").length, 没发: mine.filter((x) => x.state === "open").length };
 }
-export function isThis(n: string) { const w = whyOf(n); return !!(w.新.length || w.改.length || w.在改 || w.等回 || w.没发 || S.thisSet.includes(n)); }
+export function isThis(n: string) { const w = whyOf(n); return !!(w.新.length || w.改.length || w.在改 || w.等回 || w.没发 || filesOf(n).some((f) => entryOf(n, f)!.t > S.since)); }
+/* 已发的标注以服务为准：批不在「排着」也不在「在改」= 改完了、或服务重起忘了，摘掉——页面关着时 done 的也不会卡在「等回」 */
+export function settleNotes() {
+  const live = new Set([...S.B.queue.排着.map((b) => b.batch), ...S.B.queue.在改.flatMap((x) => x.batches)]);
+  S.notes = S.notes.filter((n) => n.state !== "sent" || live.has(n.batch!));
+}
 
 /* 节点之间怎么连（读现选那档 + 它用到的项目组件写死的连线） */
 export function refsOf(n: string) {

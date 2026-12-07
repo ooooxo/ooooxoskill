@@ -32,7 +32,10 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
   const queue: Batch[] = [], waiters: { res: ServerResponse; app: string; session: string }[] = [], conns = new Map<ServerResponse, string>(), working = new Map<string, number[]>();
   const errs = new Map<string, Result>();     // app\0文件 → 盯文件时查出来的
   const oops: Record<string, Record<string, { stamp: string; lines: string[] }>> = {};   // app → 文件 → 页面上跑出来、还没交给 agent 的错（stamp：报上来那一刻文件的样子）
-  let seq = 0;
+  /* 批号跨重起不重号：页面上留着的旧标注拿批号对账，重号会被新一批的 done 误摘 */
+  const SEQ = path.join(STATE, "seq");
+  let seq = fs.existsSync(SEQ) ? +fs.readFileSync(SEQ, "utf8") : 0;
+  const calls = new Map<string, number>();   // 会话 → 最近一次调用
 
   const isApp = (a: string) => /^[^/\\.][^/\\]*$/.test(a) && fs.existsSync(path.join(WATCH, a, "app.json"));
   const dirOf = (a?: string) => { if (!a || !isApp(a)) throw new Http(404, `没有这个 app：${a}（docs/lab/<app>/app.json）`); return path.join(WATCH, a); };
@@ -43,7 +46,7 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
 
   /* ---- 认领：租约，任何带 session 的调用续租 ---- */
   const prune = () => { const t = Date.now() - LEASE_MIN * 60_000; for (const [k, v] of claims) if (v.at < t) claims.delete(k); };
-  const touch = (s?: string) => { if (!s) return; prune(); for (const v of claims.values()) if (v.session === s) v.at = Date.now(); };
+  const touch = (s?: string) => { if (!s) return; calls.set(s, Date.now()); prune(); for (const v of claims.values()) if (v.session === s) v.at = Date.now(); };
   const nodeOf = (f: string) => f.match(/^n\/([^/]+)\//)?.[1] ?? SHARED;
   const srcOf = (A: App, n: string, f: string) => fs.readFileSync(path.join(A.dir, "n", n, f), "utf8");
   /* 嵌入关系（谁 <Node> 了谁）：认领一个节点 = 认领它嵌着的整棵子树，子树里别人单独认领的除外 */
@@ -82,7 +85,12 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
       emit(w.app, "queue", queueOf(w.app));
     }
   }
-  const queueOf = (app: string) => ({ 排着: queue.filter((b) => b.app === app).map((b) => ({ batch: b.batch, session: b.session, n: b.标注.length })),
+  /* 页面拿「排着 + 在改」对账已发标注：领了批、租约那么久没任何调用也没挂着等的会话算断了，它的批不再算在改 */
+  function dropDead() {
+    const t = Date.now() - LEASE_MIN * 60_000;
+    for (const k of working.keys()) { const [app, s] = k.split("\0"); if ((calls.get(s) ?? 0) < t && !waiters.some((w) => w.app === app && w.session === s)) working.delete(k); }
+  }
+  const queueOf = (app: string) => (dropDead(), { 排着: queue.filter((b) => b.app === app).map((b) => ({ batch: b.batch, session: b.session, n: b.标注.length })),
     在改: [...working].filter(([k]) => k.startsWith(app + "\0")).map(([k, v]) => ({ session: k.split("\0")[1], batches: v })), 在听: waiters.filter((w) => w.app === app).map((w) => w.session) });
 
   /* ---- 上一版：每次改动前的内容存进 STATE/prev/<app>/<文件>/<时刻> ---- */
@@ -305,6 +313,7 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
         if (!b.标注.length) groups.set(null, []);
         const out = [];
         for (const [w, ts] of groups) { const x: Batch = { ...b, 标注: ts, app, session: w, batch: ++seq, at: new Date().toISOString() }; queue.push(x); out.push({ batch: x.batch, session: w, n: ts.length, 序: ts.map((t) => t.序) }); }
+        fs.writeFileSync(SEQ, String(seq));
         console.log(`完整稿 ${app} 第 ${out.map((x) => x.batch).join("、")} 批`);
         emit(app, "queue", queueOf(app)); hand();
         return json(res, out);
@@ -315,6 +324,7 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
         for (const [f, e] of Object.entries(oopsOf(app))) bad[f] = [...(bad[f] ?? []), ...e];   // 没人挂着时页面报上来的：这一次交出去
         delete oops[app];
         if (Object.keys(bad).length) return json(res, { 有错: bad });
+        working.delete(app + "\0" + s);   // 又来等了 = 上一批改完了，忘了 done 也算
         waiters.push({ res, app, session: s });
         res.on("close", () => { const i = waiters.findIndex((w) => w.res === res); if (i >= 0) waiters.splice(i, 1); emit(app, "queue", queueOf(app)); });
         emit(app, "queue", queueOf(app));
