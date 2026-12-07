@@ -92,6 +92,24 @@ function loadDir(dir: string, side: string, root: string): Map<string, Adr> {
       m.set(x[1], { key: `${side}:${relative(root, dir)}#${x[1]}`, n: x[1], side, title, status, raw, path: relative(root, join(d, f)), mentions });
     }
   }
+  // 决策册（docs/adr/<域>.md）：「## NNNN 短名」一节一条，节下「含 NNNN、NNNN」是并进来的号（同一节），「## 已退场」下「- NNNN 原决定 → 新号」是作废的
+  for (const f of existsSync(dir) ? readdirSync(dir).sort() : []) {
+    if (!f.endsWith(".md") || /^\d{4}-/.test(f)) continue;
+    const path = relative(root, join(dir, f));
+    const put = (n: string, title: string, status: Status, raw: string, body: string) => {
+      const mentions = [...new Set(looseNums(body).map((v) => v.n))].filter((k) => k !== n).sort();
+      m.set(n, { key: `${side}:${relative(root, dir)}#${n}`, n, side, title, status, raw, path, mentions });
+    };
+    for (const sec of readFileSync(join(dir, f), "utf8").split(/^(?=## )/m)) {
+      const h = sec.match(/^## (\d{4}) (.+)$/m);
+      if (h) {
+        put(h[1], h[2].trim(), "accepted", "", sec);
+        for (const n of sec.match(/^含 (.+)$/m)?.[1].match(/\d{4}/g) ?? []) put(n, `${h[2].trim()}（并进 ${h[1]}）`, "accepted", "", sec);
+      } else if (/^## 已退场/.test(sec)) {
+        for (const r of sec.matchAll(/^- (\d{4}) (.+)$/gm)) put(r[1], r[2].trim(), "dead", "已退场", r[0]);
+      }
+    }
+  }
   dirCache.set(dir, m);
   return m;
 }
