@@ -8,7 +8,8 @@ description: >
   and popover; any node can be compared side by side (比) or swapped in place without losing route or data. Every
   interaction works (click, drag, swipe, long-press, input, keyboard). Reads the project's real tokens; a write-time
   check blocks raw colors, unknown vars, imports, hand-rolled overlays. The user pins notes (标注) and hits 发送; the
-  agent parked on `dc wait` wakes, edits the one variant file, then `dc done` (no reply text). Several sessions can
+  agent parked on `dc wait` wakes, opens a new round on each noted node (variant 1 = the note applied to the picked one,
+  the rest = other takes on that suggestion; only plain fixes edit in place), then `dc done` (no reply text). Several sessions can
   claim different nodes of one app. Commands: dc tree/read/write/check/shot/wait/done/claim/ship (CLI and MCP dc_*).
   Use it for any 「出几套方案 / 给我 5–10 套设计 / 对照版 / 对比一下几种做法 / A/B / 哪种好看 / 换个样式看看 /
   这个不好看给我几种 / 做个交互稿 / 走一遍完整流程 / 做个原型 / 连起来用用看」 about UI, layout, components,
@@ -43,7 +44,8 @@ description: >
 - 不比的屏（外壳、宿主、已定的）只写第 0 档；台子把只有一档的节点当一屏，不列档。
 - **每档是一套完整方案**，所有样本、所有部位画全；在 `<dc>` 里写一句**论点**（它相信什么）、一排**零件**（`parts`）、一行**代价**（它牺牲了什么；写不出代价 = 没想透）。
 - **每档都要有崭新的区别，主要拉开玩法，其次结构**：玩法 = 交互模型本身（就地展开还是推一层、点按还是滑 / 拖、单条还是批量、先选后做还是先做后撤销、常驻还是按需长出来）；结构 = 怎么分组、主角是谁、几栏、什么先看见；token 级（换视觉语言）少用，只有用户点名比风格时，在那一档自己的 `<style>` 里给 `:scope` 重取角色值，不改项目 token 文件。两档说不出「是两种不同的想法」就合成一档、再想一个。
-- **收敛轮**：用户挑了方向，新一轮（`r<轮+1>/`）把选中的部分钉成底子，只变还没定的维度（≥4 档）；上一轮原样留着当判据。小改直接改现选那档（服务留上一版，页面按住 B 看改前），不为前后对比另出档。
+- **收敛轮**：用户的标注就是方向。标注落在哪个节点，就给它开新一轮（`r<轮+1>/`）：底子是 `选档` 里那档，第 1 档照标注原话改，其余档在这条建议上各走一种做法（≥4 档，不含现状）；上一轮原样留着当判据，不在原档上改。只一档的屏也一样，标注一来就开第二轮出对照。
+- 只有**纠错**就地改现选那档、不开轮：错字、数据不对、点了没反应、页面报错、明显的 bug（服务留上一版，页面按住 B 看改前）。拿不准算不算纠错，就开新一轮。
 - **每档带完整 motion**：入场、状态切换（展开、选中、加载、成功 / 失败）、按下反馈、退场，**全部有来有回**（怎么出来就怎么回去）。时长、曲线取 token。
 - 一屏里两块各自独立、都要重画的部位 → **拆成两个节点**分开比（父节点里 `<Node n="子块">` 嵌它，各切各的档）；比一个子组件也是新开一个节点嵌进去，不往父节点里加一轮。
 - 用户否过的方向可以放一档当对照，代价里写明「否过」。每定下一条，写进项目的 CONTEXT.md 或 ADR。
@@ -137,7 +139,7 @@ li { color: var(--ink-2); touch-action: none; transition: translate var(--t-fast
 `文件`（就是要改的 `n/<节点>/r<轮>/<序>-<名>.vue`）· `档`（`R2 · 3 卡片`）· `话` · `原文`（点的那个元素的字）· `那一行`（它所在那一行 / 那一组的字，分得清是哪一行的「删除」）· `html`（那个元素的样子，≤320 字）· `组件` · `在`（边界：画面 / 抽屉 / 弹出 / 嵌块）· `路径` · `路线` · `数据`（和场景比改过的键与值）· `图` / `视频` / `链接`（参考：有就先用 Read 看图）· `快照`。
 另有 `选档`（每个节点此刻选的哪档，就是用户的挑选）、`在看`；拉过滑块有 `参数`——用户定下的值，改进对应 `params` 的 `def`。
 
-1. 打开 `文件`，用 `原文` + `html` + `路径` 找到元素，**只改标注说的**；想到的别的事记下来，攒到最后一起问。
+1. 按节点归拢这批标注，**每个节点开一轮新的**（见 ⑤「收敛轮」）：读 `文件`（`选档` 那档），用 `原文` + `html` + `路径` 找到元素；新一轮第 1 档照话改，其余档在这条建议上各走一种做法。一个节点几条标注合进同一轮。只有纠错的就地改。标注没提的部位不动，想到的别的事记下来，攒到最后一起问。
 2. 改完 → **`dc done <根> <app>`**。不回话、不写总结（用户不看）；页面上那批标注自己消失（页面以服务为准对账，关着时 done 的也会消）。`--session` 用了什么名，`done` 也带同一个；忘了 done，下一次 `wait` 也算这批改完了。不跑 check（服务查过了，`dc write` 报错就照改）、不截图。
 3. 标注失位（页面上虚线钉）= 那个元素被删或改得认不出：用户会重标，你不猜。
 4. **`实装: true`、没有标注** = 用户点了「实装」，定了：照 `选档` 实装（`replica`），做完 `dc ship` 记一笔，**收尾，不再挂 wait**。
@@ -171,7 +173,8 @@ li { color: var(--ink-2); touch-action: none; transition: translate var(--t-fast
 | 拖动直接用 `clientX` 差算位移 | 画面被缩放过，差出来的是屏幕像素；用 `pt(e)` |
 | 回标注时写一段回话、总结、每批都 check + shot | 用户不看回话，节奏被拖慢；改完 `dc done` 就走 |
 | 取到一批先改完再挂 wait | 补充的标注排着等你，对着旧版 |
-| 为看前后对比另出一档 | 按住 B 就是改前 |
+| 回标注时在原档上改（纠错之外） | 用户要的是在建议上再出一组对照，上一轮留着当判据 |
+| 为看前后对比另出一档 | 按住 B 就是改前；要对照就开新一轮 |
 | 节点名拼出来（`nav.go(name)`） | 台子和检查认不出连线；写字面量 |
 | 收到没标注的一批还追问 / 再开一轮 | 没有意见 = 定了，按选档实装 |
 | 测试往用户浏览器的存储里写状态 | ego 就是用户自己的浏览器；截图走 `?shot` |
