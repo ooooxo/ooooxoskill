@@ -13,12 +13,12 @@ restore() {
   cp /tmp/dc-stage-share.bak "$APP/n/分享/r1/0-三项.vue"; cp /tmp/dc-stage-home.bak "$APP/n/首页/r1/0-列表.vue"; cp /tmp/dc-stage-scen.bak "$APP/scenarios.ts"
   rm -f "$APP/n/徽章/r1/9-"*.vue; rm -rf "$APP/n/徽章/r2"
   "$DIR/../lab.sh" "$FX" stop >/dev/null
-  rm -f "$HOME"/.local/state/dc-lab/lab-fixture-*.d/picks.json
+  rm -f "$HOME"/.local/state/dc-lab/lab-fixture-*.d/{picks,queue}.json
   ego-browser nodejs <<<"await (await taskSpace(\"$SPACE\")).finish({ keep: [] })" >/dev/null
 }
 trap restore EXIT
 "$DIR/../lab.sh" "$FX" stop >/dev/null 2>&1 || true
-rm -f "$HOME"/.local/state/dc-lab/lab-fixture-*.d/picks.json   # 现选从头来（只是 fixture 的）
+rm -f "$HOME"/.local/state/dc-lab/lab-fixture-*.d/{picks,queue}.json   # 现选、排着的批从头来（只是 fixture 的）
 URL="$("$DIR/../lab.sh" "$FX" 2>/dev/null | tail -1)/docs/lab/demo/"
 FAIL=0
 ok() { echo "✓ $1"; }

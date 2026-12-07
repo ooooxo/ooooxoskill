@@ -653,7 +653,10 @@ function did(x: Undo) {
   else undos.push(x);
   redos.length = 0;
 }
-async function undo(re: boolean) {
+/* 排队一下一下来：连按两下时上一下还在等换档，并发会让先按的那下最后才设选中，停在错的节点上 */
+let undoQ = Promise.resolve();
+function undo(re: boolean) { const p = undoQ.then(() => undoOne(re)); undoQ = p.catch(() => {}); return p; }   // 一下抛了照样报给调用方，后面的不被卡死
+async function undoOne(re: boolean) {
   flushMorph();
   const x = (re ? redos : undos).pop();
   if (!x) return;
