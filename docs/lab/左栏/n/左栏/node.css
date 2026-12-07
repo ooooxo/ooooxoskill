@@ -1,0 +1,37 @@
+/* 各档共用的零件：一行界面、徽标、轮次、档、论点长开收起、换节点时档那块淡出淡入 */
+:scope { height: 100%; display: flex; flex-direction: column; gap: var(--sp-2); font-family: var(--font); font-size: var(--fs-sub); color: var(--ink-2); }
+button { all: unset; box-sizing: border-box; cursor: pointer; }
+.isl { min-height: 0; display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-1); border-radius: var(--r-lg); background: var(--panel-strong); border: .5px solid var(--sep); box-shadow: var(--shadow-md); }
+.scroll { overflow-y: auto; scrollbar-width: none; }
+.pl { display: flex; flex-direction: column; gap: 2px; }
+.row { position: relative; flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: 36px; padding: 0 var(--sp-3); border-radius: var(--r-sm); color: var(--ink-3); cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease-hover), color var(--t-fast) var(--ease-hover); }
+.row:hover { background: var(--hover); color: var(--ink); } .row.on { background: var(--hover-2); color: var(--ink); }
+.row b { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .row.on b { font-weight: 700; }
+.row::before { content: ""; position: absolute; left: 3px; top: 50%; width: 4px; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--accent); opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
+.row.here::before { opacity: 1; }
+.bd { flex: none; padding: 2px 7px; border-radius: var(--r-xs); font-size: var(--fs-cap); font-weight: 650; font-style: normal; white-space: nowrap; }
+.nw { background: var(--accent); color: var(--on-accent); } .nn { background: var(--accent-press); color: var(--on-accent); } .wt { background: var(--hover-2); color: var(--ink-2); } .ed { background: var(--warn-soft); color: var(--warn-ink); }
+.tag { flex: none; padding: 2px 7px; border-radius: var(--r-xs); font: 600 var(--fs-cap) var(--font-mono); background: var(--hover); color: var(--ink-3); }
+.cut { flex: none; height: 1px; margin: 0 var(--sp-1); background: var(--sep-strong); }
+.fh { flex: none; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-1) 0 var(--sp-3); } .fh > b { flex: none; max-width: 45%; font-size: var(--fs-title); font-weight: 750; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
+.rs button { height: 28px; min-width: 34px; padding: 0 var(--sp-2); border-radius: var(--r-xs); display: inline-grid; place-items: center; font: 650 var(--fs-label) var(--font-mono); color: var(--ink-3); transition: background-color var(--t-fast) var(--ease-hover), color var(--t-fast) var(--ease-hover); }
+.rs button:hover { color: var(--ink); } .rs button.on { background: var(--panel-hi); color: var(--ink); box-shadow: var(--shadow-sm); }
+.vl { display: flex; flex-direction: column; gap: 2px; }
+.vi { display: grid; grid-template-columns: auto 1fr auto; column-gap: var(--sp-2); align-items: center; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); color: var(--ink-3); cursor: pointer; transition: background-color var(--t-fast) var(--ease-hover), color var(--t-fast) var(--ease-hover); }
+.vi:hover { background: var(--hover); color: var(--ink); } .vi.on { background: var(--hover); color: var(--ink); }
+.vi > b { min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.no { min-width: 24px; height: 24px; padding: 0 6px; border-radius: var(--r-xs); display: inline-grid; place-items: center; font: 650 var(--fs-label) var(--font-mono); background: var(--hover-2); color: var(--ink-3); transition: background-color var(--t-fast) var(--ease-hover), color var(--t-fast) var(--ease-hover); }
+.on > .no { background: var(--accent); color: var(--on-accent); }
+/* 长开收起：高度从 0 到内容高，原路收回 */
+.fold { grid-column: 1 / -1; display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--t-med) var(--ease-out), opacity var(--t-fast) var(--ease-out); }
+.fold.on { grid-template-rows: 1fr; opacity: 1; } .fold > div { min-height: 0; overflow: hidden; }
+.vd { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) 0 var(--sp-1); }
+.vd p { margin: 0; font-size: var(--fs-sub); line-height: 1.6; color: var(--ink-2); }
+.kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px var(--sp-3); font-size: var(--fs-label); line-height: 1.45; } .kv dt { color: var(--ink-4); white-space: nowrap; } .kv dd { margin: 0; font-weight: 600; color: var(--ink); }
+.cost { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-xs); background: var(--warn-soft); font-size: var(--fs-label); line-height: 1.55; color: var(--ink-2); } .cost b { display: block; font-size: var(--fs-cap); color: var(--warn-ink); }
+/* 换节点：档那块旧的淡出、新的从下面几像素淡进来 */
+.swap-enter-active { transition: opacity var(--t-fast) var(--ease-out), translate var(--t-fast) var(--ease-out); } .swap-leave-active { transition: opacity var(--t-fast) var(--ease-out); }
+.swap-enter-from { opacity: 0; translate: 0 6px; } .swap-leave-to { opacity: 0; }
+.fade-enter-active, .fade-leave-active { transition: opacity var(--t-med) var(--ease-out); } .fade-enter-from, .fade-leave-to { opacity: 0; }

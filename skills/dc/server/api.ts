@@ -31,6 +31,7 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
   const claims = new Map<string, { session: string; at: number }>();   // app\0节点 → 谁
   const queue: Batch[] = [], waiters: { res: ServerResponse; app: string; session: string }[] = [], conns = new Map<ServerResponse, string>(), working = new Map<string, number[]>();
   const errs = new Map<string, Result>();     // app\0文件 → 盯文件时查出来的
+  const oops: Record<string, Record<string, { stamp: string; lines: string[] }>> = {};   // app → 文件 → 页面上跑出来、还没交给 agent 的错（stamp：报上来那一刻文件的样子）
   let seq = 0;
 
   const isApp = (a: string) => /^[^/\\.][^/\\]*$/.test(a) && fs.existsSync(path.join(WATCH, a, "app.json"));
@@ -154,13 +155,22 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
   }
   /* 挂着 wait 的 agent：查出错就叫醒，回 { 有错: { 文件: [错…] } }（标注批照旧排着，改完再挂就拿到） */
   function wakeErr(app: string, bad: Record<string, string[]>) {
+    let woke = 0;
     for (let i = 0; i < waiters.length; ) {
       const w = waiters[i];
       if (w.app !== app) { i++; continue; }
       waiters.splice(i, 1);
       w.res.end(JSON.stringify({ 有错: bad }, null, 1) + "\n");
+      woke++;
     }
     emit(app, "queue", queueOf(app));
+    return woke;
+  }
+  /* 页面报上来、还算数的错：那个文件之后改过的不算（还抛的话页面热换完会再报） */
+  function oopsOf(app: string) {
+    const m = oops[app] ?? {};
+    for (const [f, x] of Object.entries(m)) if (stamp(path.join(WATCH, app, f)) !== x.stamp) delete m[f];
+    return Object.fromEntries(Object.entries(m).map(([f, x]) => [f, x.lines]));
   }
   const fileErrs = (app: string, prefix: string) => [...errs].filter(([k, r]) => k.startsWith(`${app}\0${prefix}`) && r.errors.length).map(([k]) => k.split("\0")[1]);
 
@@ -183,7 +193,7 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
       nodes[n] = { 现选: pickOf(app, x, n), 已实装: x.json.shipped ? `${x.json.shipped.v}（${x.json.shipped.commit ?? "没记提交"}）` : undefined, 档: vs, 嵌: embeds.size ? [...embeds] : undefined,
         源码: x.json.src, 认领: owner(app, n, up) ?? undefined, 排着的标注: queue.filter((b) => b.app === app).flatMap((b) => b.标注).filter((t) => t.节点 === n).length || undefined, 有错: bad.length ? bad : undefined };
     }
-    return { app: A.app.name, 起点: A.app.start, 主题: A.app.themes, 目标: A.app.target, token: path.relative(ROOT, A.tokFile), 缺的token角色: missingRoles(A), 组件: kitUse, 节点: nodes, 认领: claimsOf(app), 批: queueOf(app) };
+    return { app: A.app.name, 起点: A.app.start, 主题: A.app.themes, 目标: A.app.target, token: path.relative(ROOT, A.tokFile), 缺的token角色: missingRoles(A), 组件: kitUse, 节点: nodes, 认领: claimsOf(app), 批: queueOf(app), 页面报错: oopsOf(app) };
   }
 
   /* ---- 给页面的全量：每个文件的版本号、<dc> 块、样式原文；模块按版本号另取 ---- */
@@ -302,11 +312,25 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
       if (name === "wait") {
         dirOf(app);
         const bad = await audit(app);
+        for (const [f, e] of Object.entries(oopsOf(app))) bad[f] = [...(bad[f] ?? []), ...e];   // 没人挂着时页面报上来的：这一次交出去
+        delete oops[app];
         if (Object.keys(bad).length) return json(res, { 有错: bad });
         waiters.push({ res, app, session: s });
         res.on("close", () => { const i = waiters.findIndex((w) => w.res === res); if (i >= 0) waiters.splice(i, 1); emit(app, "queue", queueOf(app)); });
         emit(app, "queue", queueOf(app));
         return hand();
+      }
+      /* 页面上跑出来的错（档在页面里渲染、点按、定时器里抛的；写入检查只画初始那一下，查不到）：当场叫醒挂着的 wait，没人挂着就留到下一次 wait / tree */
+      if (name === "oops" && req.method === "POST") {
+        dirOf(app);
+        const x = JSON.parse(await body(req)), f = relOk(x.文件);
+        const line = `页面上抛了（${[x.在哪, x.路线, x.场景 && `场景「${x.场景}」`].filter(Boolean).join("，")}）：${x.错}`;
+        oopsOf(app);
+        const e = ((oops[app] ??= {})[f] ??= { stamp: stamp(path.join(WATCH, app, f)), lines: [] });
+        if (!e.lines.includes(line)) e.lines.push(line);
+        console.log(`完整稿 ${app}：${f} ${line}`);
+        if (wakeErr(app, oopsOf(app))) delete oops[app];
+        return json(res, { ok: true });
       }
       /* 这一批改完了：页面上答过的标注消失；不带话（用户不看回话） */
       if (name === "done" && req.method === "POST") {

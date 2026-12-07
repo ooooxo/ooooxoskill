@@ -30,6 +30,7 @@ export const S = reactive({
   pv: {} as Record<string, Record<string, number>>, pvSent: {} as Record<string, Record<string, number>>,
   seen: {} as Record<string, string>,         // 节点/档 → 看过时的版本号
   thisSet: [] as string[],                    // 这一趟（标签页）里有过改动的节点
+  here: [] as string[],                       // 此刻屏上的节点（引擎摆钉子时量）
   notes: [] as Note[],
   before: null as null | { n: string; f: string; v: string; css: string },   // 按住 B：这一档换成上一版
   kdOff: false, menu: false, help: false,
@@ -61,12 +62,13 @@ export const roundOf = (n: string) => S.rv[n] ?? Math.max(...roundsOf(n));   // 
 export const roundFiles = (n: string, r: number) => filesOf(n).filter((f) => vinfo(f).r === r).sort((a, b) => vinfo(a).i - vinfo(b).i);
 export const claimOf = (n: string) => S.B.claims.find((c) => c.node === n)?.session;
 
-/* 「这次」：新档 · 改过的档 · 有人在改 · 标注等回 · 没发的标注 · 这一趟里改过（只一档的不算：没得比、行上也没徽标，挂着碍事） */
+/* 「这次」：新档 · 改过的档 · 有人在改 · 标注等回 · 没发的标注 · 这一趟里改过。
+   只看不改（点节点、换屏、看过）不让一行进出「这次」：看过只摘「新 / 改」徽标，行留着，左栏不跳 */
 export function whyOf(n: string) {
   const u = unseen(n), mine = S.notes.filter((x) => x.节点 === n);
   return { 新: u.filter((f) => !(fkey(n, f) in S.seen)), 改: u.filter((f) => fkey(n, f) in S.seen), 在改: claimOf(n), 等回: mine.filter((x) => x.state === "sent").length, 没发: mine.filter((x) => x.state === "open").length };
 }
-export function isThis(n: string) { const w = whyOf(n); return !!(w.新.length || w.改.length || w.在改 || w.等回 || w.没发 || (S.thisSet.includes(n) && !solo(n))); }
+export function isThis(n: string) { const w = whyOf(n); return !!(w.新.length || w.改.length || w.在改 || w.等回 || w.没发 || S.thisSet.includes(n)); }
 
 /* 节点之间怎么连（读现选那档 + 它用到的项目组件写死的连线） */
 export function refsOf(n: string) {

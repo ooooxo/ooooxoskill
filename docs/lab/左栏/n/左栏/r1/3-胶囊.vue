@@ -1,0 +1,47 @@
+<dc>{"name": "胶囊", "thesis": "这次的界面压成一把胶囊，几行装下十几个；下面整块留给档", "parts": [["清单", "胶囊换行排，改过的带个点"], ["下面", "选中界面名 · 轮次 · 档"]], "cost": "徽标只剩一个点：改了几档、等回几条要点进去才知道"}</dc>
+<script setup lang="ts">
+import { computed, reactive } from "vue";
+import { data } from "dc";
+type V = { name: string; thesis: string; parts: [string, string][]; cost: string; fresh: boolean };
+type N = { here?: boolean; badges?: [string, number][]; rounds: V[][] };
+const props = defineProps<{ hot: string[]; sel: string }>();
+const ui = reactive({ sel: props.sel, r: {} as Record<string, number>, pick: {} as Record<string, [number, number]> });
+const N = (n: string) => (data.nodes as Record<string, N>)[n];
+const multi = (n: string) => N(n).rounds.flat().length > 1;
+const pickOf = (n: string): [number, number] => ui.pick[n] ?? [N(n).rounds.length, Math.min(1, N(n).rounds.at(-1)!.length - 1)];
+const rOf = (n: string) => ui.r[n] ?? pickOf(n)[0];
+const rounds = (n: string) => Array.from({ length: N(n).rounds.length }, (_, i) => N(n).rounds.length - i);
+const vs = computed(() => N(ui.sel).rounds[rOf(ui.sel) - 1].map((x, i) => ({ ...x, i })));
+const BK: Record<string, string> = { 改: "nw", 新: "nw", 标: "nn", 等回: "wt" };
+const bds = (n: string) => (N(n).badges ?? []).map(([k, c]) => ({ k: BK[k] ?? "ed", t: k === "标" ? String(c) : c ? `${k} ${c}` : k }));
+const isOn = (i: number) => pickOf(ui.sel)[0] === rOf(ui.sel) && pickOf(ui.sel)[1] === i;
+const pick = (i: number) => { ui.pick[ui.sel] = [rOf(ui.sel), i]; };
+</script>
+<template>
+<div class="isl main">
+  <div v-if="hot.length" class="chips">
+    <button v-for="n in hot" :key="n" class="chip" :class="{ on: n === ui.sel, mark: bds(n).length }" :data-n="n" @click="ui.sel = n">{{ n }}</button>
+  </div>
+  <div v-if="hot.length && multi(ui.sel)" class="cut"></div>
+  <Transition name="fade">
+    <div v-if="multi(ui.sel)" class="low"><div class="fh"><b>{{ ui.sel }}</b><div v-if="N(ui.sel).rounds.length > 1" class="rs"><button v-for="r in rounds(ui.sel)" :key="r" :class="{ on: r === rOf(ui.sel) }" :data-r="r" @click.stop="ui.r[ui.sel] = r">R{{ r }}</button></div></div><div class="scroll"><Transition name="swap" mode="out-in">
+  <div :key="ui.sel + rOf(ui.sel)" class="vl">
+    <div v-for="v in vs" :key="v.i" class="vi" :class="{ on: isOn(v.i) }" :data-v="v.i" @click="pick(v.i)">
+      <span class="no">{{ v.i }}</span><b>{{ v.name }}</b><em v-if="v.fresh" class="bd nw">新</em><span v-else></span>
+    <div class="fold" :class="{ on: isOn(v.i) && !!v.thesis }"><div><div class="vd"><p v-if="v.thesis">{{ v.thesis }}</p>
+<dl v-if="v.parts.length" class="kv"><template v-for="[k, x] in v.parts" :key="k"><dt>{{ k }}</dt><dd>{{ x }}</dd></template></dl>
+<div v-if="v.cost" class="cost"><b>代价</b>{{ v.cost }}</div></div></div></div>
+    </div>
+  </div>
+</Transition></div></div>
+  </Transition>
+</div>
+</template>
+<style>
+.main { flex: 0 1 auto; } .low { min-height: 0; flex: 1; display: flex; flex-direction: column; gap: var(--sp-2); }
+.chips { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: var(--sp-1); }
+.chip { position: relative; height: 30px; padding: 0 var(--sp-3); border-radius: var(--r-pill); display: inline-flex; align-items: center; font-size: var(--fs-sub); font-weight: 600; background: var(--hover); color: var(--ink-3);
+  transition: background-color var(--t-fast) var(--ease-hover), color var(--t-fast) var(--ease-hover); }
+.chip:hover { color: var(--ink); } .chip.on { background: var(--panel-hi); color: var(--ink); box-shadow: var(--shadow-sm); }
+.chip.mark::after { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 3px; background: var(--accent); }
+</style>

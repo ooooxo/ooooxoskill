@@ -42,7 +42,7 @@ function load(file: string, e: Entry | undefined) {
   const d = defs.get(file), k = file + "@" + e.cv;
   if (d && !(d instanceof Error) && d.cv === e.cv) return Promise.resolve();
   if (!loading.has(k)) loading.set(k, import(modUrl(file, e.cv)).then((m) => {
-    const c = Object.assign(m.default, { __hmrId: file }), was = defs.get(file);
+    const c = { ...m.default, __hmrId: file }, was = defs.get(file);   // 抄一份再登记：Vue 热更新原地改登记的那个对象，直接登记 m.default 的话，文件改回这一版时浏览器给回的是被改过的它（画面不跟着回去）
     if (!was || was instanceof Error) { HMR.createRecord(file, c); return void defs.set(file, { comp: c, cv: e.cv, sv: e.sv }); }
     if (was.sv === e.sv) HMR.rerender(file, c.render); else HMR.reload(file, c);   // 都是改 was.comp 本身：页面上的 key 不变，不重建
     defs.set(file, { comp: was.comp, cv: e.cv, sv: e.sv });
@@ -72,6 +72,8 @@ const setData = (d: Record<string, unknown>) => { for (const k of Object.keys(da
 {
   let st = snap ?? session.get("live") ?? fresh();
   if (!st.route.stack.every((r: { n: string }) => S.B.nodes[r.n])) st = fresh();
+  /* 留着的那份数据是照旧场景长出来的：场景后来加的键补上（和 useUi 一个规矩），不然用到新键的档一画就抛（2026-12-07：场景加了 pend，页面重载后读回旧数据） */
+  for (const [k, v] of Object.entries(clone(S.scens[S.scen].data))) if (!(k in st.data)) st.data[k] = v;
   setData(st.data); S.route = st.route;
 }
 S.cmp = SHOT ? Q.get("cmp") : Q.get("cmp") ?? store.get("cmp", null);
@@ -102,6 +104,23 @@ if (!SHOT) {
 }
 let lastHot: string | null = null, selTop: string | null = null;
 
+/* ---------- 页面上跑出来的错回报给服务：档在这里渲染、点按、定时器里抛的，写入检查查不到（它只画初始那一下、不点、不带人留下的数据）。
+   挂着 wait 的 agent 当场被叫醒，没挂着的留到下一次；同一条在两次热换之间只报一回 ---------- */
+const told = new Set<string>(), hotGen = shallowRef(0);
+const WHERE: Record<string, string> = { "render function": "渲染", "component update": "重画", "setup function": "setup", "native event handler": "事件处理", "component event handler": "组件事件", "watcher callback": "watch", "watcher getter": "watch" };   // Vue 开发版给的出处
+function oops(e: unknown, where: string, n?: string, f?: string) {
+  const x = e instanceof Error ? e : new Error(String(e));
+  const src = decodeURIComponent(x.stack?.match(/\/__dc\/mod\?(?:[^\s)]*&)?f=([^&\s)]+)/)?.[1] ?? "") || (n && f ? `n/${n}/${f}` : "");   // 栈里最上面那个档 / 项目组件：抛在哪个文件
+  if (!src) return;   // 栈里没有档、也不是哪个节点里抛的：台子自己或浏览器的（转场被打断的「Transition was skipped」之类），不归写档的管
+  const key = src + "|" + x.message;
+  if (told.has(key)) return;
+  told.add(key);
+  const 路线 = S.cmp ? `比 ${S.cmp}` : [...(S.route?.stack ?? []), ...(S.route?.layers ?? [])].map((r) => r.n).join(" › ");
+  void fetch(`/__dc/oops?app=${enc(APP)}`, { method: "POST", body: JSON.stringify({ 文件: src, 错: x.message, 在哪: WHERE[where] ?? where, 路线, 场景: S.scens?.[S.scen]?.from }) }).catch(() => {});
+}
+addEventListener("error", (ev) => oops(ev.error, "定时器 / 回调"));
+addEventListener("unhandledrejection", (ev) => oops(ev.reason, "没接住的 Promise"));
+
 /* ---------- 画节点：每个盒子挂一个 Vue app；<Node> 嵌别的节点，<Kit> 用项目组件 ---------- */
 type Face = { host: HTMLElement; sr: ShadowRoot; root: HTMLElement & { label?: string }; over: Record<string, string>; scope: EffectScope; apps: VApp[]; box?: HTMLElement; w: number; h: number; k: number; f?: string; spec?: string };
 const FACE: InjectionKey<Face> = Symbol("face"), TRAIL: InjectionKey<string[]> = Symbol("trail");
@@ -119,7 +138,7 @@ const DcNode = defineComponent({
     provide(TRAIL, [...trail, props.n]);
     provide(NODE, { n: props.n, ui });
     const err = shallowRef<Error | null>(null);
-    onErrorCaptured((e) => { console.error(e); err.value = e as Error; return false; });
+    onErrorCaptured((e, _i, info) => { console.error(e); err.value = e as Error; oops(e, info, props.n, at.value.f); return false; });
     const at = computed(() => {
       const n = props.n;
       if (!S.B.nodes[n]) return { n, bad: `没有节点「${n}」` };
@@ -129,7 +148,7 @@ const DcNode = defineComponent({
       const b = S.before?.n === n && S.before.f === f ? S.before : null;
       return { n, f, e, file: `n/${n}/${f}`, key: (b ? `before:${n}/${f}@${b.v}` : `n/${n}/${f}`) + "#" + (gen[n] ?? 0), before: !!b };   // key 不带版本：改版走热更新，不重建
     });
-    watch(() => at.value.key, () => { err.value = null; });
+    watch([() => at.value.key, hotGen], () => { err.value = null; });   // 换了档、或者刚热换过：红框重试一次（改好了就回来，没改好再抛、再报）
     return () => {
       const t = at.value;
       let inner = null;
@@ -173,7 +192,7 @@ function mountIn(el: HTMLElement, n: string, getP: () => Record<string, unknown>
     },
   });
   Object.assign(app.config.globalProperties, { data, nav });
-  app.config.errorHandler = (e) => console.error(e);
+  app.config.errorHandler = (e, _i, info) => { console.error(e); oops(e, info, n, fileFor(n, face)); };
   app.component("Node", DcNode); app.component("Kit", Kit);
   app.mount(el);
   face.apps.push(app);
@@ -409,7 +428,8 @@ function wireNotes(face: Face) {
 const pinLayer = document.createElement("div");
 pinLayer.style.cssText = "position:absolute;left:0;top:0;pointer-events:none;z-index:39";
 const ringEl = document.createElement("div");
-ringEl.style.cssText = "position:absolute;pointer-events:none;z-index:38;border-radius:4px;box-shadow:0 0 0 1.5px #5a6cff, 0 0 0 4px rgb(90 108 255 / .25);display:none";
+/* 选中描边要轻：细线 + 一层很淡的底，认得出是哪块就够，不抢画面 */
+ringEl.style.cssText = "position:absolute;pointer-events:none;z-index:38;border-radius:4px;box-shadow:0 0 0 1px rgb(90 108 255 / .8);background:rgb(90 108 255 / .07);display:none";
 /* 台子自己的动效（钉子、描边、改动闪一下）：进出 ease-out，退场是进场的 0.7，可中途掉头 */
 const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)", T_FAST = 160, T_EXIT = 110;
 let ringOut: Animation | null = null;
@@ -458,20 +478,22 @@ function placePins() {
       b.style.cssText = `position:absolute;left:${x + scrollX}px;top:${y + scrollY}px;min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;border:0;border-radius:10px 10px 10px 2px;translate:0 -100%;transform-origin:0 100%;
         display:grid;place-items:center;pointer-events:auto;cursor:pointer;font:650 10.5px/1 ui-monospace,Menlo,monospace;transition:scale 120ms ${EASE_OUT},background-color 220ms ${EASE_OUT},opacity 220ms ${EASE_OUT};
         ${lost ? "background:rgb(0 0 0 / .45);color:#c8ccd2;box-shadow:inset 0 0 0 1.5px #8e949e" : `color:#fff;background:${sent ? "#8e949e" : "#5a6cff"};opacity:${sent ? 0.6 : 1};box-shadow:0 1px 4px rgb(0 0 0 / .3)`}`;
-      b.onclick = async () => {
-        ring(el);
-        const got = await compose({ x, y, no: n.no, name: n.name, text: n.话, imgs: n.imgs, edit: true });
-        ring(null);
-        const i = S.notes.findIndex((m) => m.no === n.no);
-        if (got === DEL) S.notes.splice(i, 1);
-        else if (got && (got.text !== n.话 || JSON.stringify(got.imgs) !== JSON.stringify(n.imgs ?? []))) Object.assign(S.notes[i], { 话: got.text, imgs: got.imgs, state: "open", batch: undefined });
-        if (got && got !== DEL && got.send) send();
-      };
+      b.onclick = () => editNote(n, el, x, y);
       b.onpointerenter = () => { b!.style.scale = "1.15"; ring(el); };
-      b.onpointerleave = () => { b!.style.scale = "1"; ring(null); };
+      b.onpointerleave = () => { b!.style.scale = "1"; if (!S.comp) ring(null); };   // 框开着时描边留在它改的那块上
     }
   }
   for (const no of [...pins.keys()]) if (!want.has(no)) pinOut(no);
+}
+/* 点开一条标注接着改（钉子、右下列表都走这里）：发过的改了话就退回没发 */
+async function editNote(n: Note, el: Element | undefined, x: number, y: number) {
+  ring(el ?? null);
+  const got = await compose({ x, y, no: n.no, name: n.name, text: n.话, imgs: n.imgs, edit: true });
+  ring(null);
+  const i = S.notes.findIndex((m) => m.no === n.no);
+  if (got === DEL) S.notes.splice(i, 1);
+  else if (got && (got.text !== n.话 || JSON.stringify(got.imgs) !== JSON.stringify(n.imgs ?? []))) Object.assign(S.notes[i], { 话: got.text, imgs: got.imgs, state: "open", batch: undefined });
+  if (got && got !== DEL && got.send) send();
 }
 /* agent 改完：改到的那个节点（或项目组件）在屏上闪一圈再淡掉，看得出改在哪。只描边、不盖内容 */
 function flashChanged(f: string) {
@@ -492,7 +514,9 @@ function flashChanged(f: string) {
   }
 }
 let pinQ = false;
-function pinsSoon() { if (pinQ) return; pinQ = true; void nextTick(() => { pinQ = false; placePins(); }); }   // 等 Vue 画完再摆；不用 rAF：后台标签页里它不跑
+function pinsSoon() { if (pinQ) return; pinQ = true; void nextTick(() => { pinQ = false; placePins(); markHere(); }); }   // 等 Vue 画完再摆；不用 rAF：后台标签页里它不跑
+/* 此刻屏上有哪些节点：左栏给这些行打点 */
+function markHere() { const h = shown(); if (h.join() !== S.here.join()) S.here = h; }
 
 async function send() {
   const open_ = S.notes.filter((n) => n.state === "open"), params = paramChanges();
@@ -519,6 +543,7 @@ async function hot(f: string) {
   const cmpFiles = S.cmp ? Object.keys(S.B.nodes[S.cmp]?.files ?? {}).join() : "";
   const m = f.match(/^n\/([^/]+)\/(r\d+\/.+\.vue)$/), existed = !!(m && S.B.nodes[m[1]]?.files[m[2]]);
   S.B = nb;
+  told.clear(); hotGen.value++;
   if (S.cmp && !S.B.nodes[S.cmp]) { S.cmp = null; buildLive(); }
   else if (S.cmp && Object.keys(S.B.nodes[S.cmp].files).join() !== cmpFiles) await drawCmp();
   /* 改完直接看最新：新开一轮 → 换上新一轮第一档；改了已有的一档 → 换上它；新加的档只标「新」，除非现在看的是现状（先写现状再写新方案：换到头一个新方案）。都选中那个节点、看最新一轮 */
@@ -588,12 +613,16 @@ function reveal(n: string) {
       S.route.stack = [{ n: x, p: p0(x) }]; scrEls = [mkScr(S.route.stack[0])];
     }
     for (const [m, how] of chain) if (how !== "use") await open(how as LayerKind, m, undefined);
+    if (want === n) S.sel = n;   // 半路关浮层、换屏时 after() 会把选中换成最上面那屏：走到了再选回它
     selTop = topNode();   // 走到了：选中的还是它，不换成走到的那屏
     syncInert(); after();
+    await nextTick();
+    if (S.sel === n && !shown().includes(n)) flash(`「${n}」嵌在别的屏里，此刻的数据下没出现：先走到它出现的那一步，或按 C 单独看它`);
   };
   void go();
 }
-function select(n: string) { reveal(n); S.sel = n; if (live) selTop = topNode(); trackSeen(); }
+let want = "";   // 人（或热换）最后点名要看的节点
+function select(n: string) { want = n; reveal(n); S.sel = n; if (live) selTop = topNode(); trackSeen(); }
 
 /* 这次：离开一个节点（看过 1.5 秒以上）才算看过；这一趟有过改动的节点留在「这次」 */
 let selAt = { n: "", t: 0 };
@@ -681,10 +710,15 @@ const stepNode = (d: number) => { const o = order().map(([n]) => n); select(cyc(
 Object.assign(act, {
   select, pick: (n: string, f: string) => void pick(n, f), setRound, setSit, setView, setScen, nextTheme, setNoting, send: () => void send(), setParam,
   knobs: () => { S.kdOff = !S.kdOff; },
-  locate(note: Note | null) { if (!note) return ring(null); const f = faces().find((x) => faceKey(x) === note.face); ring(f ? A.resolve(f.root, note.a).el : null); },
-  goto(note: Note) {   // 标注列表点一条：走回标它时那一屏（路线、数据、情况都回去），再描出那个元素
+  locate(note: Note | null) { if (!note) return void (S.comp || ring(null)); const f = faces().find((x) => faceKey(x) === note.face); ring(f ? A.resolve(f.root, note.a).el : null); },
+  goto(note: Note) {   // 标注列表点一条：走回标它时那一屏（路线、数据、情况都回去），在钉子那儿把它打开接着改
     const [v, n] = note.face.split(":");
-    const then = () => nextTick(() => act.locate(note));
+    const then = () => nextTick(() => {
+      const f = faces().find((x) => faceKey(x) === note.face);
+      if (!f) return;
+      const fr = f.root.getBoundingClientRect(), { el } = A.resolve(f.root, note.a), r = el?.getBoundingClientRect();
+      void editNote(note, el, r ? r.left + (note.ex ?? 1) * r.width : fr.left + note.fx * fr.width, r ? r.top + (note.ey ?? 0) * r.height : fr.top + note.fy * fr.height);
+    });
     if (v === "比") { if (S.cmp !== n) setView(n); return then(); }
     if (!note.rt) return then();
     const i = S.scens.findIndex((x) => x.from === note.场景);

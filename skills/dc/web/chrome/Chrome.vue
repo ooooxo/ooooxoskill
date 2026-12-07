@@ -125,10 +125,16 @@ em { flex: none; font-style: normal; padding: 2px 7px; border-radius: 6px; font-
 .nn { background: var(--lab-pin); color: #fff; }
 .tag { flex: none; padding: 2px 7px; border-radius: 6px; font: 600 11.5px/1.3 ui-monospace, Menlo, monospace; background: var(--lab-hover); color: var(--lab-ink-3); }
 .pi.on .tag { background: var(--lab-lift); color: var(--lab-ink-2); }
-.ins { position: fixed; left: var(--gap); top: calc(var(--top) + var(--gap) * 2); width: var(--side); max-height: calc(100vh - var(--top) - var(--gap) * 3); overflow-y: auto; scrollbar-width: none; padding: 6px; display: flex; flex-direction: column; gap: 10px; }
-.pl { display: flex; flex-direction: column; gap: 2px; } .nb { display: flex; flex-direction: column; gap: 10px; } .nb:empty { display: none; }
+.ins { position: fixed; left: var(--gap); top: calc(var(--top) + var(--gap) * 2); width: var(--side); max-height: calc(100vh - var(--top) - var(--gap) * 3); overflow: hidden; padding: 6px; display: flex; flex-direction: column; gap: 10px; }
+/* 上段「这次」最多六行、自己滚；下段选中界面的档自己滚 */
+.ins .hot { flex: none; max-height: calc(36px * 6 + 10px); overflow-y: auto; scrollbar-width: none; }
+.low { min-height: 0; flex: 0 1 auto; display: flex; flex-direction: column; gap: 10px; } .vs { min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.fh { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 0 0 10px; } .fh > b { flex: none; max-width: 45%; font-size: 19px; font-weight: 750; color: var(--lab-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl { display: flex; flex-direction: column; gap: 2px; }
 .pi, .vi, .badge { transition: background-color var(--lab-t-fast) var(--lab-ease-hover), color var(--lab-t-fast) var(--lab-ease-hover); } .ins > .cut { margin: 0 4px; }
-.fh { display: flex; align-items: center; gap: 8px; padding: 4px 0 0 10px; } .fh > b { flex: none; max-width: 45%; font-size: 19px; font-weight: 750; color: var(--lab-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 此刻在屏上的界面：行首一个小点（进出只淡） */
+.pi { position: relative; } .pi::before { content: ""; position: absolute; left: 3px; top: 50%; width: 4px; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--lab-acc); opacity: 0; transition: opacity var(--lab-t-fast) var(--lab-ease-out); }
+.pi.here::before { opacity: 1; }
 .rs { position: relative; flex: 1; min-width: 0; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 2px; }
 .rs button { position: relative; height: 28px; min-width: 34px; padding: 0 8px; border-radius: 8px; font: 650 12.5px/1 ui-monospace, Menlo, monospace; color: var(--lab-ink-3); } .rs button.on { color: var(--lab-ink); }
 .rs button.pk:not(.on) { box-shadow: inset 0 0 0 1px var(--lab-hover-2); }

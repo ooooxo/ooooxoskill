@@ -12,7 +12,7 @@ const DIR = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS = path.join(os.homedir(), ".local/state/dc-lab/shots");
 const CMP_VIEW = [1440, 900, 1];   // 「比」截图的视口宽、高、像素比；「用」按设备尺寸 ×2
 const USAGE = `用法（<根> = 项目根；<app> = docs/lab/<app>/）：
-  dc tree <根> <app>                       节点、档、现选、认领、排着的标注、缺的 token 角色
+  dc tree <根> <app>                       节点、档、现选、认领、排着的标注、缺的 token 角色、页面上抛的错
   dc read <根> <app> <文件>                 例：n/首页/r2/1-卡片.vue
   dc write <根> <app> <文件> < 内容           先检查，报错不落盘；落盘留上一版、页面只热换这一个
   dc check <根> <app> [文件…] [--deep 1]    不给文件 = 整个 app；--deep 再比同一轮的档像不像
@@ -56,6 +56,7 @@ export async function tree(root: string, app: string) {
     L.push(`  ${n}  现选 ${x.现选}${x.已实装 ? `  已实装 ${x.已实装}` : ""}${x.嵌 ? `  嵌 ${x.嵌.join("、")}` : ""}${x.源码 ? `  源码 ${x.源码}` : ""}${x.认领 ? `  归 ${x.认领}` : ""}${x.排着的标注 ? `  排着 ${x.排着的标注} 条标注` : ""}${x.有错 ? `  有错：${x.有错.join(" ")}` : ""}`);
     for (const v of x.档) L.push(`    ${v}`);
   }
+  for (const [f, es] of Object.entries<string[]>(t.页面报错)) for (const e of es) L.push(`✗ ${f}：${e}`);   // 页面上跑出来、还没交到 wait 手里的
   const q = t.批;
   L.push(`认领：${t.认领.map((c: any) => `${c.node}→${c.session}`).join(" ") || "无"} · 排着 ${q.排着.length} 批 · 在改 ${q.在改.map((x: any) => `${x.session}#${x.batches.join(",")}`).join(" ") || "无"} · 在听 ${q.在听.join("、") || "无"}`);
   return L.join("\n");

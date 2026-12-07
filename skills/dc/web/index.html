@@ -14,11 +14,8 @@
     display: flex; flex-wrap: wrap; align-content: safe center; align-items: flex-start; justify-content: safe center; gap: 24px; padding: 24px; box-sizing: border-box; }
   body.shot #dc-stage { display: flex; flex-wrap: wrap; align-items: flex-start; }
   body.shot.cmp #dc-stage { padding: 16px; gap: 28px 16px; }
-  body:not(.shot) .dc-dev { overflow: hidden; border-radius: 32px; box-shadow: 0 0 0 1px rgb(127 127 127 / .22), 0 30px 80px rgb(0 0 0 / .35); transition: box-shadow 160ms cubic-bezier(.23, 1, .32, 1); }
-  .dc-tile > .dc-fit { border-radius: 4px; transition: box-shadow 160ms cubic-bezier(.23, 1, .32, 1); }
-  /* 标注模式：画面边上亮一圈，一眼知道现在点下去是标注 */
-  body.noting .dc-dev { box-shadow: 0 0 0 2px #5a6cff, 0 30px 80px rgb(0 0 0 / .35); }
-  body.noting .dc-tile > .dc-fit { box-shadow: 0 0 0 2px #5a6cff; }
+  body:not(.shot) .dc-dev { overflow: hidden; border-radius: 32px; box-shadow: 0 0 0 1px rgb(127 127 127 / .22), 0 30px 80px rgb(0 0 0 / .35); }
+  .dc-tile > .dc-fit { border-radius: 4px; }
   /* 换档 / 情况 / 场景 / 用比（engine.ts 的 morph）：只截画面交叉淡化，台子照常画、照常点；明暗时整页一起淡。
      用 ↔ 比 一边只有旧的、一边只有新的：旧的缩回去、新的长出来。曲线时长同台子的 --lab-ease-out / --lab-t-med，退场 × 0.7 */
   :root { view-transition-name: none; }

@@ -1,0 +1,14 @@
+{
+  "name": "左栏",
+  "start": "左栏",
+  "device": {
+    "w": 300,
+    "h": 780
+  },
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "tokens": "/docs/lab/tokens.css",
+  "target": "web"
+}

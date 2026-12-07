@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # 干什么：完整稿验收——在 test/fixture 的演示 app 上：一个地址从首页走到详情、拉抽屉、返回；拖动；抽屉开着时换嵌着的模块的档，路线、app 数据、别的节点的草稿都不动；
 #        改一档只热换那一档（页面不刷新）并选中它、按住 B 看改前；两个假会话各认领一个节点，标注各自只收到自己的（带原文、html）；done 后那批标注消失；
-#        标注在节点改版后还落在原元素上；写入检查拦下裸色值、不存在的变量、import、手写抽屉（不落盘）。全对才 PASS。
+#        标注在节点改版后还落在原元素上；写入检查拦下裸色值、不存在的变量、import、手写抽屉（不落盘）；场景加了键旧数据补上；
+#        只在页面此刻的数据下才抛的档：页面报给服务、叫醒挂着的 wait、进树，文件改回去红框自己重试。全对才 PASS。
 # 怎么跑：skills/dc/test/stage.sh → 末行 PASS / FAIL（退出码 0 / 1）。需要什么：node 23.6+、ego-browser（ego-lite 开着）；起 / 关 fixture 的服务，只碰这个 app 的本机存储，跑完把改过的档文件还原。
 set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 FX="$DIR/fixture" APP="$DIR/fixture/docs/lab/demo" DC="$DIR/../dc"
 SPACE=dc-stage-test
-cp "$APP/n/分享/r1/0-三项.vue" /tmp/dc-stage-share.bak; cp "$APP/n/首页/r1/0-列表.vue" /tmp/dc-stage-home.bak
+cp "$APP/n/分享/r1/0-三项.vue" /tmp/dc-stage-share.bak; cp "$APP/n/首页/r1/0-列表.vue" /tmp/dc-stage-home.bak; cp "$APP/scenarios.ts" /tmp/dc-stage-scen.bak
 restore() {
-  cp /tmp/dc-stage-share.bak "$APP/n/分享/r1/0-三项.vue"; cp /tmp/dc-stage-home.bak "$APP/n/首页/r1/0-列表.vue"
+  cp /tmp/dc-stage-share.bak "$APP/n/分享/r1/0-三项.vue"; cp /tmp/dc-stage-home.bak "$APP/n/首页/r1/0-列表.vue"; cp /tmp/dc-stage-scen.bak "$APP/scenarios.ts"
   rm -f "$APP/n/徽章/r1/9-"*.vue; rm -rf "$APP/n/徽章/r2"
   "$DIR/../lab.sh" "$FX" stop >/dev/null
   rm -f "$HOME"/.local/state/dc-lab/lab-fixture-*.d/picks.json
@@ -48,7 +49,7 @@ const R = () => `document.querySelector("#dc-stage .host").shadowRoot`;
 const settle = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running") && [...document.querySelectorAll(".host, body > *")].every((h) => !h.shadowRoot || h.shadowRoot.getAnimations().every((a) => a.playState !== "running")), undefined, { timeout: 5000 });
 async function tap(sel, chromeSel) {
   const find = ({ sel, chromeSel }) => {
-    const root = chromeSel ? [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot : document.querySelector("#dc-stage .host").shadowRoot;
+    const root = chromeSel ? [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot : document.querySelector("#dc-stage .host").shadowRoot;
     const el = [...root.querySelectorAll(sel)].filter((e) => !e.closest("[inert]") && e.checkVisibility()).at(-1);
     if (!el) return null;
     const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2];
@@ -61,6 +62,8 @@ async function tap(sel, chromeSel) {
 }
 const st = () => page.evaluate(() => window.__dc.route());
 const say = (k, v) => console.log(`@${k}=${JSON.stringify(v)}`);
+/* 左栏上下两段：上段只挂「这次」，选别的节点、换档行不进不出；下段换成选中节点的名字和档 */
+const insRows = () => page.evaluate(() => [...[...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelectorAll(".ins .pi")].map((e) => e.dataset.n));
 await tap(".inc"); await tap(".inc");
 /* 拖动：首页的滑钮往右拖 100 屏幕像素，档里按设计像素算（台子缩放过） */
 const kn = await page.evaluate(() => { const r = document.querySelector("#dc-stage .host").shadowRoot.querySelector(".knob").getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
@@ -79,8 +82,10 @@ await tap("input"); await page.keyboard.type("草稿");
 await tap(".inc");
 await tap(".share");
 await tap('.crumb', true);
-await tap('.pi[data-n="徽章"]', true);
+const rows0 = (await insRows()).toSorted().join();
+await tap('.mn .pi[data-n="徽章"]', true);   // 清单盖在左栏上：左栏此刻也列着徽章，点清单里那一行
 await tap('.vi[data-v="r1/1-描边.vue"]', true);
+say("选了清单不变", (await insRows()).toSorted().join() === rows0 && await page.evaluate(() => [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector(".ins .fh b")?.textContent === "徽章"));
 const s2 = await st();
 say("换档后路线", s2.route.stack.map((r) => r.n).join(">") + "|" + s2.route.layers.map((l) => l.n).join(","));
 say("换档后数据", s2.data.count);
@@ -99,6 +104,7 @@ val() { grep "^@$1=" <<<"$OUT" | head -1 | cut -d= -f2-; }
 [ "$(val 换档后数据)" = 3 ] && ok "换档：app 数据不动（count 3）" || no "换档后数据：$(val 换档后数据)"
 [ "$(val 换档后草稿)" = '"草稿"' ] && ok "换档：别的节点的草稿不动" || no "换档后草稿：$(val 换档后草稿)"
 [ "$(val 徽章换成描边)" = true ] && ok "徽章换成描边档" || no "徽章没换：$(val 徽章换成描边)"
+[ "$(val 选了清单不变)" = true ] && ok "左栏：上段「这次」的行不进不出，下段换成选中节点的档" || no "左栏选了节点后行变了"
 
 # ---- 热更新保状态：只改样式不重建；只改模板，组件里的状态（展开）留着；改脚本重建，useUi 的草稿留着 ----
 H="$APP/n/首页/r1/0-列表.vue"
@@ -162,9 +168,9 @@ say("松开回来", (await txt()).includes("去 微博"));
 await page.keyboard.press("Escape");
 await page.evaluate(() => window.__dc.nav.go("详情"));
 await page.waitForFunction(() => { const r = window.__dc.route().route; return r.stack.at(-1).n === "详情" && !r.layers.length; }, undefined, { timeout: 5000 });
-await page.evaluate(() => [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot.querySelector(".crumb").click());
-await page.waitForFunction(() => !!([...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot.querySelector(".mn")), undefined, { timeout: 5000 });
-const jp = await page.evaluate(() => { const r = [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot.querySelector('.pi[data-n="徽章"]').getBoundingClientRect(); return { x: r.x + 30, y: r.y + r.height / 2 }; });
+await page.evaluate(() => [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector(".crumb").click());
+await page.waitForFunction(() => !!([...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector(".mn")), undefined, { timeout: 5000 });
+const jp = await page.evaluate(() => { const r = [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector('.pi[data-n="徽章"]').getBoundingClientRect(); return { x: r.x + 30, y: r.y + r.height / 2 }; });
 await page.mouse.click(jp.x, jp.y, { label: "pick off-screen node" });
 await page.waitForFunction(() => window.__dc.route().route.stack.at(-1).n === "首页", undefined, { timeout: 5000 }).catch(() => 0);
 say("跳过去", await page.evaluate(() => window.__dc.route().route.stack.map((r) => r.n).join(">")));
@@ -174,7 +180,7 @@ await page.waitForFunction(() => window.__dc.route().route.stack.at(-1).n === "�
 const key = (k) => page.evaluate((k) => dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })), k);
 await key("s");
 await page.waitForFunction(() => window.__dc.route().route.stack.at(-1).p.from === "别人", undefined, { timeout: 5000 }).catch(() => 0);   // 换情况画面交叉淡化：等换上
-say("换情况", await page.evaluate(() => window.__dc.route().route.stack.at(-1).p.from + "|" + [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot.querySelector(".sit .on")?.textContent));
+say("换情况", await page.evaluate(() => window.__dc.route().route.stack.at(-1).p.from + "|" + [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector(".sit .on")?.textContent));
 await key("t"); await key("t");
 await page.waitForFunction(() => document.documentElement.dataset.theme === "dark", undefined, { timeout: 5000 }).catch(() => 0);   // 明暗整页淡过去：等落下
 say("明暗", await page.evaluate(() => document.documentElement.dataset.theme));
@@ -184,7 +190,7 @@ await page.waitForFunction(() => window.__dc.route().route.stack.length === 1 &&
 /* 右列的滑块：首页的「边距」默认 16px；点轨道最右 → 32px，只改变量 */
 const top = () => page.evaluate(() => [...document.querySelector("#dc-stage .host").shadowRoot.querySelectorAll(".dc-scr")].at(-1).style.getPropertyValue("--p-pad"));
 const pad0 = await top();
-const kp = await page.evaluate(() => { const r = [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot.querySelector('.kn[data-k="pad"] .tr').getBoundingClientRect(); return { x: r.right - 3, y: r.y + r.height / 2 }; });
+const kp = await page.evaluate(() => { const r = [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector('.kn[data-k="pad"] .tr').getBoundingClientRect(); return { x: r.right - 3, y: r.y + r.height / 2 }; });
 await page.mouse.click(kp.x, kp.y, { label: "slider to max" });
 say("滑块", pad0 + "|" + (await top()));
 /* ⌘Z 先撤滑块、再撤徽章换档；⇧⌘Z 两下原样回来 */
@@ -195,9 +201,10 @@ await page.keyboard.press("ControlOrMeta+z"); await tagIs(false); const u2 = (aw
 await page.keyboard.press("ControlOrMeta+Shift+z"); await page.keyboard.press("ControlOrMeta+Shift+z"); await tagIs(true);
 say("撤回", [u1, u2, (await top()) + "|" + (await tag())].join(" "));
 /* I 收起 / 放出滑块岛；R 刷新：整屏重建，路线、数据不动 */
-const kdHidden = () => page.evaluate(() => ![...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot.querySelector(".kd:not(.fade-leave-active)"));   // 后台标签页里退场会停在半路：看还有没有不在退场的
-await key("i"); await page.waitForFunction(() => ![...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot.querySelector(".kd:not(.fade-leave-active)"), undefined, { timeout: 5000 });
-const k1 = await kdHidden(); await key("i"); const k2 = await kdHidden();
+const kdHidden = () => page.evaluate(() => ![...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector(".kd:not(.fade-leave-active)"));   // 后台标签页里退场会停在半路：看还有没有不在退场的
+await key("i"); await page.waitForFunction(() => ![...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector(".kd:not(.fade-leave-active)"), undefined, { timeout: 5000 });
+const k1 = await kdHidden(); await key("i");
+const k2 = await page.waitForFunction(() => !![...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector(".kd:not(.fade-leave-active)"), undefined, { timeout: 5000 }).then(() => false, () => true);   // 放出来要等 Vue 画上
 say("收起滑块", k1 + "|" + k2);
 const st = () => page.evaluate(() => window.__dc.route());
 const r0 = JSON.stringify(await st());
@@ -295,6 +302,9 @@ await page.waitForFunction(() => window.__dc.route().route.stack.at(-1).n === "�
 await page.evaluate(() => [...document.body.children].find((x) => x.shadowRoot?.querySelector(".tray")).shadowRoot.querySelector('.tray li[data-i="0"]').click());
 await page.waitForFunction(() => window.__dc.route().route.stack.at(-1).n === "首页", undefined, { timeout: 5000 }).catch(() => 0); await settle();
 say("走回", await page.evaluate(() => window.__dc.route().route.stack.map((r) => r.n).join(">")));
+await page.waitForFunction(() => [...document.querySelectorAll("body > *")].some((h) => h.shadowRoot?.querySelector(".comp textarea")), undefined, { timeout: 5000 }).catch(() => 0);
+say("列表点开", await compText().catch(() => null));
+await page.keyboard.press("Escape"); await settle();
 // 发过的钉也点开改（不弹原生确认框）：改了话就退回没发
 await tapPin(1);
 say("发过重开", await compText());
@@ -310,6 +320,7 @@ val() { grep "^@$1=" <<<"$OUT" | head -1 | cut -d= -f2-; }
 [ "$(val 删后)" = '"1"' ] && ok "框里 ✕ 删掉这条" || no "删后：$(val 删后)"
 echo "  发出：$(val 发出)"
 [ "$(val 走回)" = '"首页"' ] && ok "点标注列表一条：走回标它的那一屏" || no "走回：$(val 走回)"
+[ "$(val 列表点开)" = '"标题再大一点，加粗"' ] && ok "点标注列表一条：就地打开写标注的框接着改" || no "列表点开：$(val 列表点开)"
 [ "$(val 发过重开)" = '"标题再大一点，加粗"' ] && ok "点发过的钉：同一个框打开，不弹原生确认" || no "发过重开：$(val 发过重开)"
 [ "$(val 发过改后)" = '"open:标题再大一点，加粗，再大"' ] && ok "发过的改了话退回没发" || no "发过改后：$(val 发过改后)"
 WA=$("$DC" wait "$FX" demo --session A --max 10) || true
@@ -347,11 +358,61 @@ printf '<dc>{ "name": "实心", "thesis": "实心胶囊，最醒目" }</dc>\n<sc
 OUT=$(run_js <<'JS'
 const task = await taskSpace("__SPACE__"), page = task.page("p1");
 const say = (k, v) => console.log(`@${k}=${JSON.stringify(v)}`);
-await page.waitForFunction(() => document.querySelector("#dc-stage .host").shadowRoot.querySelector(".dc-scr .solid") && [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot.querySelector(".fh b")?.textContent === "徽章" && [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot.querySelector(".rs .on"), undefined, { timeout: 5000 }).catch(() => 0);   // 左栏换节点淡出再淡入
-say("新一轮", await page.evaluate(() => !!document.querySelector("#dc-stage .host").shadowRoot.querySelector(".dc-scr .solid") + "|" + [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot.querySelector(".fh b").textContent + "|" + [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ins")).shadowRoot.querySelector(".rs .on").textContent));
+await page.waitForFunction(() => document.querySelector("#dc-stage .host").shadowRoot.querySelector(".dc-scr .solid") && [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector(".fh b")?.textContent === "徽章" && [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector(".rs .on"), undefined, { timeout: 5000 }).catch(() => 0);   // 左栏换节点淡出再淡入
+say("新一轮", await page.evaluate(() => !!document.querySelector("#dc-stage .host").shadowRoot.querySelector(".dc-scr .solid") + "|" + [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector(".fh b").textContent + "|" + [...document.body.children].find((x) => x.shadowRoot?.querySelector(".ch-root")).shadowRoot.querySelector(".rs .on").textContent));
 JS
 )
 val() { grep "^@$1=" <<<"$OUT" | head -1 | cut -d= -f2-; }
 [ "$(val 新一轮)" = '"true|徽章|R2"' ] && ok "agent 开新一轮：自动选中那个节点、换上新一轮第一档" || no "新一轮：$(val 新一轮)"
+
+# ---- 场景后来加了键：页面重载读回的是旧数据，新键要补上 ----
+run_js >/dev/null <<'JS'
+const task = await taskSpace("__SPACE__"), page = task.page("p1");
+await page.evaluate(async () => { (await import("/__dc/web/dc.ts")).data.count = 7; });   // 人留下的数据：重载后要原样读回
+JS
+node -e 'const fs = require("fs"), f = process.argv[1]; fs.writeFileSync(f, fs.readFileSync(f, "utf8").replaceAll("count:", "tags: [\"a\"], count:"));' "$APP/scenarios.ts"
+OUT=$(run_js <<'JS'
+const task = await taskSpace("__SPACE__"), page = task.page("p1");
+const say = (k, v) => console.log(`@${k}=${JSON.stringify(v)}`);
+for (let i = 0; i < 3; i++) if (await page.waitForFunction(() => window.__dcReady && window.__dc.route().data.tags, undefined, { timeout: 6000 }).then(() => 1, () => 0)) break;   // 页面正在重载时这一句会断，再等
+say("补键", await page.evaluate(() => window.__dc.route().data.tags ?? null));
+say("旧数据还在", await page.evaluate(() => window.__dc.route().data.count === 7));
+await page.evaluate(async () => { (await import("/__dc/web/dc.ts")).data.count = 101; });   // 下面那档只在这个状态才抛
+JS
+)
+val() { grep "^@$1=" <<<"$OUT" | head -1 | cut -d= -f2-; }
+[ "$(val 补键)" = '["a"]' ] && [ "$(val 旧数据还在)" = true ] && ok "场景加了键：留着的旧数据补上新键，别的不动" || no "补键：$(val 补键) 旧数据还在：$(val 旧数据还在)"
+
+# ---- 页面上跑出来的错回报：写了一档，样本下都画得出（过检查），只在页面此刻的数据下才抛 → 挂着的 wait 被叫醒；改好红框自己重试；没人挂着时抛的留到 tree / 下一次 wait ----
+breakHome() { node -e 'const fs = require("fs"), f = process.argv[1]; fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("<h1>", "<p v-if=\"data.count > 100\">{{ data.nope.x }}</p><h1>"));' "$APP/n/首页/r1/0-列表.vue"; }
+homeIs() { run_js <<JS
+const task = await taskSpace("__SPACE__"), page = task.page("p1");
+const st = () => { const r = document.querySelector("#dc-stage .host").shadowRoot; return r.querySelector(".dc-err") ? "红框：" + r.querySelector(".dc-err").textContent : r.querySelector(".dc-scr h1") ? "好的" : "空"; };
+await page.waitForFunction((want) => { const r = document.querySelector("#dc-stage .host").shadowRoot; return want === "红框" ? !!r.querySelector(".dc-err") : !r.querySelector(".dc-err") && !!r.querySelector(".dc-scr h1"); }, "$1", { timeout: 8000 }).catch(() => 0);
+console.log("@首页=" + JSON.stringify(await page.evaluate(st)));
+JS
+}
+cp "$APP/n/首页/r1/0-列表.vue" /tmp/dc-stage-home-ok.bak
+"$DC" wait "$FX" demo --session C --max 30 >/tmp/dc-stage-wait.out 2>&1 &
+WPID=$!
+run_js >/dev/null <<'JS'
+const task = await taskSpace("__SPACE__"), page = task.page("p1");
+const on = await page.evaluate(async () => { for (let i = 0; i < 150; i++) { if ((await (await fetch("/__dc/ping")).json()).waiters) return true; await new Promise((r) => setTimeout(r, 100)); } return false; });
+if (!on) throw new Error("wait 没挂上");
+JS
+breakHome
+OUT=$(homeIs 红框)
+grep -q "渲染抛了" <<<"$(val 首页)" && ok "点到那个状态才抛的档：首页那一块显示错在哪" || no "首页：$(val 首页)"
+wait $WPID || true
+WC=$(cat /tmp/dc-stage-wait.out)
+grep -q '"有错"' <<<"$WC" && grep -q '"n/首页/r1/0-列表.vue"' <<<"$WC" && grep -q "页面上抛了.*首页.*reading 'x'" <<<"$WC" && ok "页面上抛的错叫醒挂着的 wait：带文件、路线、原话" || no "wait 收到：$WC"
+cp /tmp/dc-stage-home-ok.bak "$APP/n/首页/r1/0-列表.vue"
+OUT=$(homeIs 好的)
+[ "$(val 首页)" = '"好的"' ] && ok "改好那个文件：红框自己重试，画面回来" || no "改好后：$(val 首页)"
+breakHome
+OUT=$(homeIs 红框)
+grep -q "✗ n/首页/r1/0-列表.vue：页面上抛了" <<<"$("$DC" tree "$FX" demo)" && ok "没人挂着时抛的：tree 列出" || no "tree 没列页面报错（$(val 首页)）"
+WC=$("$DC" wait "$FX" demo --session C --max 10) || true
+grep -q "页面上抛了.*reading 'x'" <<<"$WC" && ok "下一次 wait 一挂就拿到" || no "下一次 wait：$WC"
 
 [ $FAIL = 0 ] && echo PASS || { echo FAIL; exit 1; }
