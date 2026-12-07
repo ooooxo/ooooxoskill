@@ -1,7 +1,7 @@
 // spec-drive.mjs — spec.sh 的浏览器那半（replica）：在 ego-browser 里跑（spec.sh 在头上拼一行 const P = {...} 再喂给 `ego-browser nodejs`），不单独跑。
 // 干什么：每个交互都重开页面、从同一个起点量——注入 spec-rt.js，点一下，按 P.marks 各拍一张、拍停稳那一张，记账与前后两个状态的零件位置样式，写 spec.json；
 //        每个时刻的零件数值表写 <交互>/track.json（和 flutter/film.dart 同形状，fidelity.py diff 用）。
-// 需要什么：P = { url, rt, out, dpr, marks, only, pre }；对照版服务在跑。
+// 需要什么：P = { url, rt, out, dpr, marks, only, pre }；dc 服务在跑。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const RT = readFileSync(P.rt, "utf8");
@@ -13,7 +13,7 @@ async function open() {
   await page.goto(P.url);
   await page.waitForFunction(() => {
     const h = document.querySelector(".host");
-    return !!h?.shadowRoot?.querySelector(".root") && !h.shadowRoot.getAnimations().some((a) => a.playState === "running" && a.effect.getTiming().iterations !== Infinity);
+    return window.__dcReady && !!h?.shadowRoot?.querySelector(".root") && !h.shadowRoot.getAnimations().some((a) => a.playState === "running" && a.effect.getTiming().iterations !== Infinity);
   }, undefined, { timeout: 20000 });
   await page.evaluate((src) => { (0, eval)(src); }, RT);
   await page.evaluate(() => window.__labSpec.begin());

@@ -1,13 +1,16 @@
-// spec-rt.js — 对照版「量规格」的页面端（replica）：spec.sh 把它注进 ?shot&w=one 的对照页，不单独跑。
+// spec-rt.js — 完整稿「量规格」的页面端（replica）：spec.sh 把它注进 ?shot&at=<节点>&pk=… 的完整稿页，不单独跑。
 // 干什么：接管 setTimeout 当虚拟时钟、冻住全部过渡；做一个交互后，把它引起的每一条过渡（零件 · 属性 · 从 → 到 · 时长 · 延迟 · 曲线 · 第几毫秒开始）记成账，并能停在任意毫秒拍照。
 // 需要什么：只有一格的舞台（.host 的影子里 .root）。挂在 window.__labSpec。
 (() => {
   if (window.__labSpec) return;
   const host = document.querySelector(".host");
-  if (!host?.shadowRoot) throw new Error("spec-rt：舞台上没有格子（地址要带 ?shot&w=one）");
+  if (!host?.shadowRoot) throw new Error("spec-rt：舞台上没有画面（地址要带 ?shot）");
   const sr = host.shadowRoot, face = sr.querySelector(".root");
   const realST = window.setTimeout.bind(window);
-  const TRIG = "[data-act],[data-go],[data-back],[data-tab],[data-sheet],[data-close],[data-toggle],[data-menu],[data-ext]";
+  /* 能点的：Vue 挂了点击 / 按下处理的元素（事件表在元素的 Symbol("_vei") 上）、遮罩（onclick），外加按钮、链接 */
+  const VEI = /^on(Click|Pointerdown|Pointerup|Mousedown|Mouseup|Touchstart)/;
+  const vei = (el) => { const k = Object.getOwnPropertySymbols(el).find((x) => x.description === "_vei"); return k ? el[k] : {}; };
+  const trig = (el) => el.matches("button, a, [role=button]") || !!el.onclick || Object.entries(vei(el)).some(([k, v]) => VEI.test(k) && v?.value);
   const ATOM = "[data-part],button,a,input,select,textarea,[role=button],svg,img";
   const KEYS = ["color", "backgroundColor", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "borderRadius", "opacity", "filter", "transform", "boxShadow", "padding", "gap"];
   let now = 0, at0 = 0, seq = 0, q = [], rows = [];
@@ -107,18 +110,15 @@
   const endAt = () => Math.max(now, ...[...known].filter(([a, k]) => !k.pre && a.playState !== "idle" && Number.isFinite(a.effect.getTiming().iterations))
     .map(([a, k]) => { const t = a.effect.getTiming(); return k.t0 - k.base + t.delay + t.duration * t.iterations; }));
 
-  /* 此刻点得到：中心点打下去命中的就是它（收着的弹层、没开的新闻页里的按钮、被盖住的都不算；data-ext 是格子外的触发键，照算） */
+  /* 此刻点得到：中心点打下去命中的就是它（收着的弹层、推走的那屏里的按钮、被盖住的都不算） */
   const hittable = (el) => {
-    if ("ext" in el.dataset) return true;
     const r = el.getBoundingClientRect(), hit = sr.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
     return !!hit && (hit === el || el.contains(hit));
   };
   function acts() {
     const seen = new Map();
-    return [...face.querySelectorAll(TRIG)].filter((el) => visible(el) && hittable(el)).map((el) => {
-      const d = el.dataset;
-      let id = d.part || [d.act, d.op, d.id, d.go, d.tab, d.sheet, d.toggle, "close" in d ? "close" : "", "back" in d ? "back" : ""].filter(Boolean).join(".")
-        || el.textContent.trim().slice(0, 8) || cls(el);
+    return [...face.querySelectorAll("*")].filter((el) => trig(el) && visible(el) && hittable(el)).map((el) => {
+      let id = el.dataset.part || el.dataset.name || el.getAttribute("aria-label") || el.textContent.trim().slice(0, 8) || (el.classList.contains("dc-scrim") ? "遮罩" : cls(el));
       id = id.replace(/[/\\\s:*?"<>|]+/g, "_");
       const n = (seen.get(id) ?? 0) + 1;
       seen.set(id, n);
@@ -166,12 +166,12 @@
       window.setTimeout = (fn, ms = 0, ...args) => { const id = ++seq; q.push({ id, at: now + Math.max(0, Number(ms) || 0), fn: typeof fn === "function" ? () => fn(...args) : () => (0, eval)(fn) }); return id; };
       window.clearTimeout = (id) => { q = q.filter((x) => x.id !== id); };
     },
-    /* 点一下这个交互，账从这一刻算起（返回这一下当场起了几条过渡）；「bind:字段=值」是往 data-bind 的输入框里填字 */
+    /* 点一下这个交互，账从这一刻算起（返回这一下当场起了几条过渡）；「bind:键=值」是往输入框里填字（键 = 它的 data-part / name / placeholder） */
     async fire(id) {
       if (id.startsWith("bind:")) {
         const [k, ...v] = id.slice(5).split("=");
-        const el = face.querySelector(`[data-bind="${k}"]`);
-        if (!el) throw new Error(`spec-rt：没有输入框 data-bind="${k}"`);
+        const el = face.querySelector(`[data-part="${k}"], [name="${k}"], [placeholder="${k}"]`);
+        if (!el) throw new Error(`spec-rt：没有输入框「${k}」（按 data-part / name / placeholder 找）`);
         at0 = now; rows = [];
         el.value = v.join("=");
         el.dispatchEvent(new Event("input", { bubbles: true }));

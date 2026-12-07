@@ -11,6 +11,11 @@
 import argparse, html, json, math, os, re, shutil, sys
 
 
+
+def pn(r):
+    """零件名：没起名的零件 spec-rt.js 只给 path"""
+    return r.get("part") or r.get("path", "?")
+
 def load(spec_dir):
     p = os.path.join(spec_dir, "spec.json")
     if not os.path.exists(p):
@@ -58,7 +63,7 @@ def grammar(acts):
             for x in r["props"]:
                 by[k]["props"][x["p"]] += 1
             if r["delay"]:
-                delays[round(r["delay"])].add(r["part"].split("「")[0])
+                delays[round(r["delay"])].add(pn(r).split("「")[0])
     L = ["## 速度总结（动效语法）", "", "| 时长 | 曲线 | 读作 | 管哪些属性（条数） | 共几条 |", "|---|---|---|---|---|"]
     for (d, e), v in sorted(by.items(), key=lambda kv: -kv[1]["n"]):
         props = "、".join(f"{p}×{n}" for p, n in sorted(v["props"].items(), key=lambda pn: -pn[1]))
@@ -79,12 +84,12 @@ def ledger(spec_dir):
         L += [f"## `{a['id']}` {a['label']}", "", f"{len(a['rows'])} 条过渡，{a['end']}ms 停稳。", ""]
         if a["rows"]:
             L += ["| 开始 | 零件 | 属性 从 → 到 | 时长 | 延迟 | 曲线 | 种类 |", "|---|---|---|---|---|---|---|"]
-            for r in sorted(a["rows"], key=lambda r: (r["at"], r["part"])):
+            for r in sorted(a["rows"], key=lambda r: (r["at"], pn(r))):
                 it = "" if r["iter"] == 1 else f" ×{r['iter']}"
                 og = f" · 原点 {r['origin']}" if r.get("origin") else ""
-                L.append(f"| {r['at']} | {r['part']} | {fmt_props(r)} | {r['dur']:.0f}{it} | {r['delay']:.0f} | `{r['ease']}` | {r['kind']}{og} |")
+                L.append(f"| {r['at']} | {pn(r)} | {fmt_props(r)} | {r['dur']:.0f}{it} | {r['delay']:.0f} | `{r['ease']}` | {r['kind']}{og} |")
             L.append("")
-        named = [b for b in a["after"] if "›" not in b["part"]][:80]
+        named = [b for b in a["after"] if "part" in b and "›" not in b["part"]][:80]   # 没起名的零件只有 path（spec-rt.js），不进账
         if named:
             L += ["停稳后（零件 · 位置 x,y,宽×高 · 关键样式）：", ""]
             L += [f"- {b['part']} · {b['x']},{b['y']} {b['w']}×{b['h']} · " + "; ".join(f"{k} {v}" for k, v in b["style"].items()) for b in named]
@@ -97,7 +102,7 @@ def ledger(spec_dir):
 def led_row(r):
     props = "<br>".join(html.escape(f"{x['p']} {prop_text(x)}") for x in r["props"])
     it = "" if r["iter"] == 1 else f" ×{r['iter']}"
-    return (f"<tr><td>{r['at']}</td><td>{html.escape(r['part'])}</td><td>{props}</td><td>{r['dur']:.0f}{it}</td>"
+    return (f"<tr><td>{r['at']}</td><td>{html.escape(pn(r))}</td><td>{props}</td><td>{r['dur']:.0f}{it}</td>"
             f"<td>{r['delay']:.0f}</td><td><code>{html.escape(str(r['ease']))}</code></td></tr>")
 
 
@@ -148,7 +153,7 @@ def compare(spec_dir, impl, impl_w, mapping, name, crop, bottom=False, pick=None
   <figure><img src="{html.escape(rel_d)}" style="width:{tw}px"><figcaption>对照版</figcaption></figure>
   <figure>{f'<img src="{html.escape(rel_f)}" style="width:{impl_w}px">' if rel_f else '<div class="miss">没有这张</div>'}<figcaption>实装</figcaption></figure>
   <figure class="ov">{f'<div class="stack"><img src="{html.escape(rel_d)}" style="width:{tw}px"><img class="top" src="{html.escape(rel_f)}" style="width:{impl_w}px"></div>' if rel_f else ''}<figcaption>叠图（拖上面的滑块）</figcaption></figure></div>""")
-        led = "".join(led_row(r) for r in sorted(a["rows"], key=lambda r: (r["at"], r["part"])))
+        led = "".join(led_row(r) for r in sorted(a["rows"], key=lambda r: (r["at"], pn(r))))
         sections.append(f"""<section><h2><code>{html.escape(a['id'])}</code> {html.escape(a['label'])} <small>{len(a['rows'])} 条过渡 · {a['end']}ms 停稳</small></h2>
 <details><summary>规格账</summary><table><tr><th>开始</th><th>零件</th><th>属性 从 → 到</th><th>时长</th><th>延迟</th><th>曲线</th></tr>{led}</table></details>
 {''.join(rows)}</section>""")
