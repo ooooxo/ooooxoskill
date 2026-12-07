@@ -29,13 +29,17 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
   const PICKS = path.join(STATE, "picks.json");
   const picks: Record<string, Record<string, string>> = fs.existsSync(PICKS) ? JSON.parse(fs.readFileSync(PICKS, "utf8")) : {};
   const claims = new Map<string, { session: string; at: number }>();   // app\0节点 → 谁
-  const queue: Batch[] = [], waiters: { res: ServerResponse; app: string; session: string }[] = [], conns = new Map<ServerResponse, string>(), working = new Map<string, number[]>();
+  const waiters: { res: ServerResponse; app: string; session: string }[] = [], conns = new Map<ServerResponse, string>();
   const errs = new Map<string, Result>();     // app\0文件 → 盯文件时查出来的
   const oops: Record<string, Record<string, { stamp: string; lines: string[] }>> = {};   // app → 文件 → 页面上跑出来、还没交给 agent 的错（stamp：报上来那一刻文件的样子）
-  /* 批号跨重起不重号：页面上留着的旧标注拿批号对账，重号会被新一批的 done 误摘 */
-  const SEQ = path.join(STATE, "seq");
-  let seq = fs.existsSync(SEQ) ? +fs.readFileSync(SEQ, "utf8") : 0;
+  /* 批（排着、在改）和批号落盘，重起读回：页面拿它对账已发标注，丢了 agent 收不到、页面上也悄悄没了；批号重了会被新一批的 done 误摘 */
+  const QF = path.join(STATE, "queue.json");
+  const Q0: { seq: number; queue: Batch[]; working: [string, number[]][] } = fs.existsSync(QF) ? JSON.parse(fs.readFileSync(QF, "utf8")) : { seq: 0, queue: [], working: [] };
+  const queue = Q0.queue, working = new Map(Q0.working);
+  let seq = Q0.seq;
+  const saveQ = () => fs.writeFileSync(QF, JSON.stringify({ seq, queue, working: [...working] }));
   const calls = new Map<string, number>();   // 会话 → 最近一次调用
+  for (const k of working.keys()) calls.set(k.split("\0")[1], Date.now());   // 重起前在改的会话：从现在起再给一个租约
 
   const isApp = (a: string) => /^[^/\\.][^/\\]*$/.test(a) && fs.existsSync(path.join(WATCH, a, "app.json"));
   const dirOf = (a?: string) => { if (!a || !isApp(a)) throw new Http(404, `没有这个 app：${a}（docs/lab/<app>/app.json）`); return path.join(WATCH, a); };
@@ -82,13 +86,14 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
       working.set(key, [...(working.get(key) ?? []), ...mine.map((b) => b.batch)]);
       waiters.splice(i, 1);
       w.res.end(JSON.stringify(mine.map(({ app, session, ...b }) => b), null, 2) + "\n");
+      saveQ();
       emit(w.app, "queue", queueOf(w.app));
     }
   }
   /* 页面拿「排着 + 在改」对账已发标注：领了批、租约那么久没任何调用也没挂着等的会话算断了，它的批不再算在改 */
   function dropDead() {
     const t = Date.now() - LEASE_MIN * 60_000;
-    for (const k of working.keys()) { const [app, s] = k.split("\0"); if ((calls.get(s) ?? 0) < t && !waiters.some((w) => w.app === app && w.session === s)) working.delete(k); }
+    for (const k of working.keys()) { const [app, s] = k.split("\0"); if ((calls.get(s) ?? 0) < t && !waiters.some((w) => w.app === app && w.session === s)) { working.delete(k); saveQ(); } }
   }
   const queueOf = (app: string) => (dropDead(), { 排着: queue.filter((b) => b.app === app).map((b) => ({ batch: b.batch, session: b.session, n: b.标注.length })),
     在改: [...working].filter(([k]) => k.startsWith(app + "\0")).map(([k, v]) => ({ session: k.split("\0")[1], batches: v })), 在听: waiters.filter((w) => w.app === app).map((w) => w.session) });
@@ -313,7 +318,7 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
         if (!b.标注.length) groups.set(null, []);
         const out = [];
         for (const [w, ts] of groups) { const x: Batch = { ...b, 标注: ts, app, session: w, batch: ++seq, at: new Date().toISOString() }; queue.push(x); out.push({ batch: x.batch, session: w, n: ts.length, 序: ts.map((t) => t.序) }); }
-        fs.writeFileSync(SEQ, String(seq));
+        saveQ();
         console.log(`完整稿 ${app} 第 ${out.map((x) => x.batch).join("、")} 批`);
         emit(app, "queue", queueOf(app)); hand();
         return json(res, out);
@@ -324,7 +329,7 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
         for (const [f, e] of Object.entries(oopsOf(app))) bad[f] = [...(bad[f] ?? []), ...e];   // 没人挂着时页面报上来的：这一次交出去
         delete oops[app];
         if (Object.keys(bad).length) return json(res, { 有错: bad });
-        working.delete(app + "\0" + s);   // 又来等了 = 上一批改完了，忘了 done 也算
+        if (working.delete(app + "\0" + s)) saveQ();   // 又来等了 = 上一批改完了，忘了 done 也算
         waiters.push({ res, app, session: s });
         res.on("close", () => { const i = waiters.findIndex((w) => w.res === res); if (i >= 0) waiters.splice(i, 1); emit(app, "queue", queueOf(app)); });
         emit(app, "queue", queueOf(app));
@@ -345,7 +350,7 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
       /* 这一批改完了：页面上答过的标注消失；不带话（用户不看回话） */
       if (name === "done" && req.method === "POST") {
         const batches = working.get(app + "\0" + s) ?? [];
-        working.delete(app + "\0" + s);
+        working.delete(app + "\0" + s); saveQ();
         emit(app, "queue", queueOf(app));   // 页面拿它对账，答过的标注消失
         return json(res, { ok: true, batches, pages: [...conns.values()].filter((a) => a === app).length });
       }
