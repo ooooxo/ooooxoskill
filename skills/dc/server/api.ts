@@ -346,7 +346,7 @@ export function stage({ ROOT, WATCH, STATE, json, body }: { ROOT: string; WATCH:
       if (name === "done" && req.method === "POST") {
         const batches = working.get(app + "\0" + s) ?? [];
         working.delete(app + "\0" + s);
-        emit(app, "done", { session: s, batches }); emit(app, "queue", queueOf(app));
+        emit(app, "queue", queueOf(app));   // 页面拿它对账，答过的标注消失
         return json(res, { ok: true, batches, pages: [...conns.values()].filter((a) => a === app).length });
       }
       if (name === "ship" && req.method === "POST") {
